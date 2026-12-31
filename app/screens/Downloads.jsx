@@ -10,6 +10,7 @@ const STATE_TEXT = {
   downloading: 'Downloading',
   verifying: 'Verifying…',
   merging: 'Finishing…',
+  extracting: 'Unpacking…',
   completed: 'Completed',
   failed: 'Failed',
   cancelled: 'Stopped',
@@ -18,7 +19,7 @@ const STATE_TEXT = {
 
 function JobRow({job, onCancel, onRetry, onDismiss}) {
   const active = job.state === 'queued' || job.state === 'probing' || job.state === 'downloading'
-    || job.state === 'verifying' || job.state === 'merging' || job.state === 'active';
+    || job.state === 'verifying' || job.state === 'merging' || job.state === 'active' || job.state === 'extracting';
   const fraction = job.total ? clamp01(job.written / job.total) : 0;
   return (
     <View className="flex-row items-center gap-6 rounded-2xl border-2 border-edge bg-panel px-6 py-4">
@@ -30,10 +31,10 @@ function JobRow({job, onCancel, onRetry, onDismiss}) {
           {STATE_TEXT[job.state] || job.state}
           {job.total ? ` · ${formatBytes(job.written)} of ${formatBytes(job.total)}` : ''}
           {job.speed ? ` · ${formatSpeed(job.speed)}` : ''}
-          {job.state === 'failed' && job.error ? ` · ${job.error}` : ''}
+          {(job.state === 'failed' || job.state === 'completed') && job.error ? ` · ${job.error}` : ''}
         </Text>
       </View>
-      {active ? <Btn label="Cancel" tone="danger" onPress={() => onCancel(job.md5)} /> : null}
+      {active && job.state !== 'extracting' ? <Btn label="Cancel" tone="danger" onPress={() => onCancel(job.md5)} /> : null}
       {job.state === 'failed' || job.state === 'cancelled' ? (
         <Btn label="Retry" onPress={() => onRetry(job.md5)} />
       ) : null}

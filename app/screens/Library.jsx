@@ -43,7 +43,7 @@ export function LibraryScreen({entries, onRemove, onBack}) {
           </ScrollView>
         )}
         <View className="pt-2 border-t border-edge">
-          <Hint>Remove deletes the archive from the ROM folder.    Circle: back</Hint>
+          <Hint>Remove deletes the title's files from the ROM folder.    Circle: back</Hint>
         </View>
       </View>
     </FocusScope>

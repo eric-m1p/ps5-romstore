@@ -5,10 +5,12 @@ import {AppRegistry, View, FileSystem, Downloads, Launch} from '@ps5-react/core'
 import {useInterfaceSounds} from './sounds.js';
 import {ARCHIVE_DOWNLOAD} from './config.js';
 import {archivePath} from './lib/format.js';
-import {fetchIndex, fetchPlatform, fetchRecomp} from './lib/catalog.js';
-import {provideRom} from './lib/recomp.js';
+import {fetchIndex, fetchPlatform, fetchRecomp, isValidGame} from './lib/catalog.js';
+import {provideRom, recompLinks} from './lib/recomp.js';
+import {extractBeside, isArchive} from './lib/extract.js';
 import {
-  APP_DIR, diskUsage, ensureDir, pathFor, readJson, removeFile, resolveRoot, storagePath, writeJson,
+  APP_DIR, diskUsage, ensureDir, loadSettings, pathFor, readJson, removeFile, resolveRoot, saveSettings,
+  storagePath, writeJson,
 } from './lib/storage.js';
 import {HomeScreen} from './screens/Home.jsx';
 import {BrowseScreen} from './screens/Browse.jsx';
@@ -18,7 +20,9 @@ import {DownloadsScreen} from './screens/Downloads.jsx';
 import {LibraryScreen} from './screens/Library.jsx';
 import {SettingsScreen} from './screens/Settings.jsx';
 
-const ACTIVE_STATES = {queued: true, probing: true, downloading: true, verifying: true, merging: true, active: true};
+const ACTIVE_STATES = {
+  queued: true, probing: true, downloading: true, verifying: true, merging: true, active: true, extracting: true,
+};
 const TERMINAL_STATES = {completed: true, failed: true, cancelled: true};
 
 function errorText(error) {
@@ -64,6 +68,11 @@ function relatedFor(catalog, game) {
   return out;
 }
 
+function recompFor(recomp, platform, game) {
+  const link = recomp.byMd5[game.md5];
+  return link && link.platform === platform.id ? link : null;
+}
+
 // One native download task per game, kept outside React state.
 const tasks = {};
 
@@ -81,6 +90,9 @@ function App() {
   const autoChecked = useRef(false);
   const [recomp, setRecomp] = useState({apps: {}, byMd5: {}});
   const [provides, setProvides] = useState({});
+  const [settings, setSettings] = useState(() => loadSettings());
+  const settingsRef = useRef(settings);
+  const catalogsRef = useRef({});
 
   const jobsRef = useRef([]);
   const installedRef = useRef({});
@@ -118,8 +130,9 @@ function App() {
     refreshStorage();
     loadIndex();
     fetchRecomp().then(data => {
-      recompRef.current = data;
-      setRecomp(data);
+      const value = {apps: data.apps, byMd5: recompLinks(data)};
+      recompRef.current = value;
+      setRecomp(value);
     });
   }, [loadIndex, refreshStorage, root]);
 
@@ -134,6 +147,8 @@ function App() {
       }));
     }
   }, []);
+
+  useEffect(() => { catalogsRef.current = catalogs; }, [catalogs]);
 
   const routePlatform = route.platform || null;
   const routePlatformId = routePlatform ? routePlatform.id : '';
@@ -152,17 +167,29 @@ function App() {
     setJobs(next);
   }, []);
 
+  const setProvide = useCallback((md5, patch) => {
+    setProvides(previous => ({...previous, [md5]: {...(previous[md5] || {}), ...patch}}));
+  }, []);
+
   const finishJob = useCallback((job, state, error) => {
     delete tasks[job.md5];
     activeRef.current = null;
     setJob(job.md5, {state, error: error || '', speed: 0});
+    // A "Download & play" waiting on this download would otherwise stay disabled forever.
+    if (pendingProvideRef.current[job.md5]) {
+      delete pendingProvideRef.current[job.md5];
+      setProvide(job.md5, {state: 'error', error: state === 'cancelled' ? 'download stopped' : 'download failed'});
+    }
     refreshStorage();
-  }, [refreshStorage, setJob]);
+  }, [refreshStorage, setJob, setProvide]);
 
-  const recordInstalled = useCallback((job, destination) => {
+  // files: {path (what the Library shows: the ROM, or the archive when it was kept as is),
+  // archive (the verified archive if it is still on disk, else ''), extracted (paths unpacked from it)}.
+  const recordInstalled = useCallback((job, files) => {
     const entry = {
-      md5: job.md5, title: job.title, platform: job.platform, file: job.file,
-      size: job.size, path: destination, at: Date.now(),
+      md5: job.md5, sha1: job.sha1, item: job.item, title: job.title, platform: job.platform, file: job.file,
+      size: job.size, path: files.path, archive: files.archive || '', extracted: files.extracted || [],
+      verified: true, at: Date.now(),
     };
     const next = {...installedRef.current};
     next[entry.md5] = entry;
@@ -179,28 +206,64 @@ function App() {
 
   const pumpRef = useRef(null);
 
-  const runJob = useCallback(async job => {
-    const destination = pathFor(root, job.platform, job.file);
-    ensureDir(root + '/' + job.platform);
+  // After a verified download: optionally unpack next to it. The archive is removed once unpacked,
+  // except for titles a recompiled game needs: that archive moves to <root>/.archives/<platform>/,
+  // out of emulators' sight, because handing the ROM over re-extracts it (no copy across drives).
+  const settle = useCallback(async (job, destination) => {
+    if (!settingsRef.current.autoExtract || !isArchive(job.file)) {
+      return {path: destination, archive: destination, extracted: []};
+    }
+    setJob(job.md5, {state: 'extracting', speed: 0});
+    const folder = root + '/' + job.platform;
+    let extracted;
     try {
-      if (FileSystem.exists(destination)) {
-        recordInstalled(job, destination);
-        delete tasks[job.md5];
-        activeRef.current = null;
-        setJob(job.md5, {state: 'completed', written: job.size, total: job.size, speed: 0});
-        refreshStorage();
-        pumpRef.current();
-        return;
-      }
+      extracted = await extractBeside(destination, folder, folder + '/.extract-' + job.md5);
     } catch (error) {
-      // A stat failure leaves the download to report the real error.
+      console.warn('ROM Store: extraction failed, keeping the archive:', errorText(error));
+      return {path: destination, archive: destination, extracted: [], note: 'kept as archive: ' + errorText(error)};
+    }
+    let archive = '';
+    if (recompRef.current.byMd5[job.md5]) {
+      const kept = root + '/.archives/' + job.platform;
+      try {
+        ensureDir(kept);
+        FileSystem.rename(destination, kept + '/' + job.file);
+        archive = kept + '/' + job.file;
+      } catch (error) {
+        archive = destination; // could not move it: leave it where it is
+      }
+    } else {
+      removeFile(destination);
+    }
+    return {path: extracted[0], archive, extracted};
+  }, [root, setJob]);
+
+  const runJob = useCallback(async job => {
+    let destination;
+    try {
+      destination = pathFor(root, job.platform, job.file);
+    } catch (error) {
+      finishJob(job, 'failed', errorText(error));
+      pumpRef.current();
+      return;
+    }
+    ensureDir(root + '/' + job.platform);
+    // A file already at the destination is not one this app verified (verified titles never get
+    // here: startDownload skips them), so it is replaced rather than trusted by its name.
+    try {
+      if (FileSystem.exists(destination)) FileSystem.remove(destination);
+    } catch (error) {
+      // the download reports a destination it cannot publish to
     }
     const url = ARCHIVE_DOWNLOAD + archivePath(job.item) + '/' + archivePath(job.file);
     setJob(job.md5, {state: 'probing', error: '', speed: 0});
     let task;
     try {
+      // pieces carries the archive's SHA-1 from the catalog: the native writer checks the whole file
+      // before it is published, and storageRoot keeps every write inside the ROM folder.
       task = Downloads.enqueue({
-        url, destination, expectedBytes: job.size, rejectHtml: true,
+        url, destination, expectedBytes: job.size, rejectHtml: true, storageRoot: root,
+        pieces: [{url, offset: 0, size: job.size, sha1: job.sha1}],
       });
     } catch (error) {
       finishJob(job, 'failed', errorText(error));
@@ -227,19 +290,21 @@ function App() {
     });
     try {
       await task.done;
-      recordInstalled(job, destination);
-      setJob(job.md5, {state: 'completed', written: job.size, total: job.size, speed: 0, error: ''});
-      delete tasks[job.md5];
-      activeRef.current = null;
-      refreshStorage();
-      pumpRef.current();
     } catch (error) {
       const cancelled = String(error && error.name) === 'AbortError';
       if (!cancelled) console.warn('ROM Store download failed:', errorText(error));
       finishJob(job, cancelled ? 'cancelled' : 'failed', cancelled ? '' : errorText(error));
       pumpRef.current();
+      return;
     }
-  }, [finishJob, recordInstalled, refreshStorage, root, setJob]);
+    delete tasks[job.md5];
+    const files = await settle(job, destination);
+    recordInstalled(job, files);
+    setJob(job.md5, {state: 'completed', written: job.size, total: job.size, speed: 0, error: files.note || ''});
+    activeRef.current = null;
+    refreshStorage();
+    pumpRef.current();
+  }, [finishJob, recordInstalled, refreshStorage, root, setJob, settle]);
 
   const pump = useCallback(() => {
     if (activeRef.current) return;
@@ -251,20 +316,32 @@ function App() {
 
   useEffect(() => { pumpRef.current = pump; }, [pump]);
 
-  const startDownload = useCallback((platform, game) => {
-    if (installedRef.current[game.md5]) return;
-    const existing = jobsRef.current.find(job => job.md5 === game.md5);
+  const startDownload = useCallback((platform, requested) => {
+    if (installedRef.current[requested.md5]) return;
+    const existing = jobsRef.current.find(job => job.md5 === requested.md5);
     if (existing && isActive(existing.state)) return;
+    // Favorites saved by older versions lack the SHA-1: use the loaded catalog's row instead.
+    let game = requested;
+    if (!isValidGame(game) || game.platform !== platform.id) {
+      const loaded = catalogsRef.current[platform.id];
+      const fresh = loaded && loaded.status === 'ready' ? loaded.games.find(entry => entry.md5 === requested.md5) : null;
+      game = fresh || null;
+    }
     const job = {
-      md5: game.md5, title: game.title, platform: platform.id, platformShort: platform.short,
-      file: game.file, size: game.size, item: game.item || (platform.source ? platform.source.id : ''),
-      state: 'queued', written: 0, total: game.size, speed: 0, error: '',
+      md5: requested.md5, title: String(requested.title || ''), platform: platform.id, platformShort: platform.short,
+      file: game ? game.file : '', size: game ? game.size : 0, item: game ? game.item : '', sha1: game ? game.sha1 : '',
+      state: game ? 'queued' : 'failed', written: 0, total: game ? game.size : 0, speed: 0,
+      error: game ? '' : 'catalog entry is out of date: open the title from its platform and try again',
     };
-    const next = jobsRef.current.filter(entry => entry.md5 !== game.md5).concat([job]);
+    if (!game && pendingProvideRef.current[requested.md5]) {
+      delete pendingProvideRef.current[requested.md5];
+      setProvide(requested.md5, {state: 'error', error: job.error});
+    }
+    const next = jobsRef.current.filter(entry => entry.md5 !== requested.md5).concat([job]);
     jobsRef.current = next;
     setJobs(next);
     pumpRef.current();
-  }, []);
+  }, [setProvide]);
 
   // Unattended queue test: autotest.json in the app data directory may hold one
   // spec ({"platform":"nes","md5":"..."}) or a list / {"games":[...]}. Every
@@ -272,6 +349,7 @@ function App() {
   useEffect(() => {
     if (index.status !== 'ready' || autoChecked.current) return;
     autoChecked.current = true;
+    if (!settingsRef.current.devHooks) return; // Settings > Developer test hook, off by default
     const raw = readJson(APP_DIR + '/autotest.json', null);
     let specs = [];
     if (Array.isArray(raw)) specs = raw;
@@ -339,7 +417,13 @@ function App() {
   const removeInstalled = useCallback(md5 => {
     const entry = installedRef.current[md5];
     if (!entry) return;
-    removeFile(entry.path);
+    const paths = [entry.path, entry.archive].concat(entry.extracted || []);
+    const done = {};
+    for (const path of paths) {
+      if (!path || done[path]) continue;
+      done[path] = true;
+      removeFile(path);
+    }
     const next = {...installedRef.current};
     delete next[md5];
     installedRef.current = next;
@@ -349,17 +433,13 @@ function App() {
     refreshStorage();
   }, [dismissJob, refreshStorage]);
 
-  const setProvide = useCallback((md5, patch) => {
-    setProvides(previous => ({...previous, [md5]: {...(previous[md5] || {}), ...patch}}));
-  }, []);
-
   // Copy the ROM into a recompiled title's folder and start that title (Launch.title).
   const runProvide = useCallback(async (entry, link) => {
     const app = recompRef.current.apps[link.app] || {};
     const appName = app.name || link.app;
     setProvide(entry.md5, {state: 'providing', error: '', app: appName});
     try {
-      const target = await provideRom(entry.path, link);
+      const target = await provideRom(entry.archive, link);
       setProvide(entry.md5, {state: 'starting', error: '', app: appName, target});
       const launchError = Launch.title(link.app);
       if (launchError) {
@@ -375,17 +455,26 @@ function App() {
 
   const provideToRecomp = useCallback((platform, game) => {
     const link = recompRef.current.byMd5[game.md5];
-    if (!link) return;
+    if (!link || link.platform !== platform.id) return;
     const app = recompRef.current.apps[link.app] || {};
     const entry = installedRef.current[game.md5];
-    if (entry) {
+    if (entry && entry.verified && entry.archive && FileSystem.exists(entry.archive)) {
       runProvide(entry, link);
       return;
     }
+    // Downloaded before downloads were verified, or the archive is gone: fetch a verified copy first.
+    if (entry) removeInstalled(game.md5);
     pendingProvideRef.current[game.md5] = link;
     setProvide(game.md5, {state: 'queued', error: '', app: app.name || link.app});
     startDownload(platform, game);
-  }, [runProvide, setProvide, startDownload]);
+  }, [removeInstalled, runProvide, setProvide, startDownload]);
+
+  const changeSetting = useCallback((name, value) => {
+    const next = {...settingsRef.current, [name]: value};
+    settingsRef.current = next;
+    saveSettings(next);
+    setSettings(next);
+  }, []);
 
   const toggleFavorite = useCallback(game => {
     const next = {...favoritesRef.current};
@@ -452,8 +541,8 @@ function App() {
       <DetailScreen key={game.id} platform={platform} game={game} job={job} installed={entry}
         installedMap={installed} favorite={!!favorites[game.md5]}
         related={relatedFor(catalogs[platform.id], game)}
-        recompLink={recomp.byMd5[game.md5] || null}
-        recompApp={recomp.byMd5[game.md5] ? (recomp.apps[recomp.byMd5[game.md5].app] || {}) : null}
+        recompLink={recompFor(recomp, platform, game)}
+        recompApp={recompFor(recomp, platform, game) ? (recomp.apps[recomp.byMd5[game.md5].app] || {}) : null}
         provide={provides[game.md5] || null}
         onProvide={() => provideToRecomp(platform, game)}
         onDownload={() => startDownload(platform, game)}
@@ -472,8 +561,8 @@ function App() {
     screen = <LibraryScreen entries={installedList} onRemove={removeInstalled} onBack={goHome} />;
   } else if (route.name === 'settings') {
     screen = (
-      <SettingsScreen root={root} storage={storage} index={index}
-        onReload={loadIndex} onBack={goHome} />
+      <SettingsScreen root={root} storage={storage} index={index} settings={settings}
+        onChangeSetting={changeSetting} onReload={loadIndex} onBack={goHome} />
     );
   } else {
     screen = (

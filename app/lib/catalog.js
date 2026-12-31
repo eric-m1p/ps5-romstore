@@ -7,26 +7,80 @@ import {encodeSegment} from './format.js';
 const INDEX_LIMIT = 1024 * 1024;
 const PLATFORM_LIMIT = 4 * 1024 * 1024;
 
+// The catalog is remote and the app has console-wide filesystem access, so every value that
+// reaches a path, a URL or a hash check is validated here; rows that fail are dropped.
+// SAFE_FILE must stay in step with SAFE_NAME in catalog/build_catalog.py.
+const SAFE_ID = /^[a-z0-9][a-z0-9_-]{0,23}$/;
+const SAFE_FILE = /^(?!\.)[^/\\\u0000-\u001f\u007f]{1,200}\.(zip|7z)$/i;
+const SAFE_ITEM = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const SAFE_SYSTEM = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+const MD5 = /^[0-9a-f]{32}$/;
+const SHA1 = /^[0-9a-f]{40}$/;
+const MAX_ARCHIVE_BYTES = 4 * 1024 * 1024 * 1024;
+
+export function isSafeId(value) {
+  return typeof value === 'string' && SAFE_ID.test(value);
+}
+
+// One path segment: no '/' or '\\', no control characters, not hidden. "..." inside a name
+// (e.g. "Shin Megami Tensei if... (Japan).zip") is fine: it can never be a ".." segment.
+export function isSafeFile(value) {
+  return typeof value === 'string' && SAFE_FILE.test(value);
+}
+
+function validSize(value) {
+  return Number.isSafeInteger(value) && value > 0 && value <= MAX_ARCHIVE_BYTES;
+}
+
+// A game is downloadable only if all of these hold (also used on featured rows and favorites).
+export function isValidGame(game) {
+  return !!game && isSafeId(game.platform) && isSafeFile(game.file) && validSize(game.size)
+    && typeof game.md5 === 'string' && MD5.test(game.md5)
+    && typeof game.sha1 === 'string' && SHA1.test(game.sha1)
+    && typeof game.item === 'string' && SAFE_ITEM.test(game.item)
+    && typeof game.system === 'string' && SAFE_SYSTEM.test(game.system)
+    && typeof game.title === 'string' && game.title.length > 0 && game.title.length <= 300;
+}
+
+function validPlatform(platform) {
+  return !!platform && isSafeId(platform.id) && platform.file === platform.id + '.json'
+    && typeof platform.system === 'string' && SAFE_SYSTEM.test(platform.system)
+    && !!platform.source && typeof platform.source.id === 'string' && SAFE_ITEM.test(platform.source.id);
+}
+
+function text(value) {
+  return typeof value === 'string' ? value : '';
+}
+
 export async function fetchIndex() {
   const response = await Http.request(CATALOG_BASE + 'index.json', {maxBytes: INDEX_LIMIT});
   if (!response.ok) throw new Error(`catalog index: HTTP ${response.status}`);
   const data = await response.json();
   if (!data || !Array.isArray(data.platforms)) throw new Error('catalog index: unexpected format');
-  return data;
+  const platforms = data.platforms.filter(validPlatform);
+  if (platforms.length !== data.platforms.length) {
+    console.warn(`ROM Store: dropped ${data.platforms.length - platforms.length} invalid platform entries`);
+  }
+  if (!platforms.length) throw new Error('catalog index: no valid platforms');
+  return {...data, platforms};
 }
 
-// Recompiled PS5 titles that need one of our ROMs (catalog/recomp.json): {apps, byMd5}.
+// Recompiled PS5 titles that need one of our ROMs (catalog/recomp.json): {apps, links}.
+// Only the md5 -> title ID pairing and display names are read from it; folders, file names and
+// accepted titles come from RECOMP_TARGETS in recomp.js.
 export async function fetchRecomp() {
-  const empty = {apps: {}, byMd5: {}};
+  const empty = {apps: {}, links: []};
   try {
     const response = await Http.request(CATALOG_BASE + 'recomp.json', {maxBytes: 256 * 1024});
     if (!response.ok) return empty;
     const data = await response.json();
-    const byMd5 = {};
+    const links = [];
     for (const row of (data && data.links) || []) {
-      if (row && row.md5) byMd5[row.md5] = row;
+      if (row && typeof row.md5 === 'string' && MD5.test(row.md5) && typeof row.app === 'string') {
+        links.push({md5: row.md5, app: row.app});
+      }
     }
-    return {apps: (data && data.apps) || {}, byMd5};
+    return {apps: (data && data.apps) || {}, links};
   } catch (error) {
     return empty;
   }
@@ -37,45 +91,66 @@ export async function fetchPlatform(platform) {
   if (!response.ok) throw new Error(`${platform.short} catalog: HTTP ${response.status}`);
   const data = await response.json();
   if (!data || !Array.isArray(data.games)) throw new Error(`${platform.short} catalog: unexpected format`);
-  return data.games.map(row => ({
-    id: platform.id + ':' + row[3],
-    md5: row[3],
-    title: row[0],
-    file: row[1],
-    size: row[2],
-    region: row[4] || '',
-    cover: row[5] || '',
-    platform: platform.id,
-    item: platform.source.id,
-    system: platform.system,
-  }));
+  const games = [];
+  for (const row of data.games) {
+    if (!Array.isArray(row)) continue;
+    const game = {
+      id: platform.id + ':' + row[3],
+      md5: row[3],
+      title: row[0],
+      file: row[1],
+      size: row[2],
+      region: text(row[4]),
+      cover: text(row[5]),
+      sha1: row[6],
+      platform: platform.id,
+      item: platform.source.id,
+      system: platform.system,
+    };
+    if (isValidGame(game)) games.push(game);
+  }
+  if (games.length !== data.games.length) {
+    console.warn(`ROM Store: ${platform.id}: dropped ${data.games.length - games.length} invalid rows`);
+  }
+  if (!games.length && data.games.length) {
+    throw new Error(`${platform.short} catalog: no valid entries (catalog older than this app?)`);
+  }
+  return games;
 }
 
-// index.featured rows: [platform, title, file, size, md5, region, cover, system, item]
+// index.featured rows: [platform, title, file, size, md5, region, cover, system, item, sha1]
 export function featuredGames(index) {
   const rows = (index && index.featured) || [];
-  return rows.map(row => ({
-    id: row[0] + ':' + row[4],
-    md5: row[4],
-    title: row[1],
-    file: row[2],
-    size: row[3],
-    region: row[5] || '',
-    cover: row[6] || '',
-    platform: row[0],
-    system: row[7],
-    item: row[8],
-  }));
+  const out = [];
+  for (const row of rows) {
+    if (!Array.isArray(row)) continue;
+    const game = {
+      id: row[0] + ':' + row[4],
+      md5: row[4],
+      title: row[1],
+      file: row[2],
+      size: row[3],
+      region: text(row[5]),
+      cover: text(row[6]),
+      platform: row[0],
+      system: row[7],
+      item: row[8],
+      sha1: row[9],
+    };
+    if (isValidGame(game)) out.push(game);
+  }
+  return out;
 }
 
 // attempt 0: GitHub raw (Fastly CDN); attempt 1: jsDelivr (same repo tree).
 export function coverUrl(game, attempt) {
   if (!game.cover) return '';
   const file = encodeSegment(game.cover) + '.png';
+  const system = encodeSegment(game.system);
   if (attempt === 1) {
-    return COVER_FALLBACK + game.system + '@master/Named_Boxarts/' + file;
+    return COVER_FALLBACK + system + '@master/Named_Boxarts/' + file;
   }
-  return COVER_PRIMARY + game.system + COVER_SUBDIR + file;
+  return COVER_PRIMARY + system + COVER_SUBDIR + file;
 }
 
 export function matchesFilter(game, filter) {

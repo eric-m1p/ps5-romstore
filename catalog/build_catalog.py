@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""Build the ROM Store catalog from Internet Archive item metadata.
+
+The catalog is static JSON meant to be served from GitHub (raw or Pages).
+No ROM bytes are stored here: each entry is metadata plus the
+https://archive.org/download/<item>/<file> URL the console fetches from.
+
+Box art is matched against the libretro-thumbnails file list for each system
+(thumbnails.libretro.com listing, cached in catalog/.cache/) and stored as the
+image's stem in the entry; the app builds the raw.githubusercontent URL.
+
+Usage:
+    python3 catalog/build_catalog.py            # uses cached metadata if present
+    python3 catalog/build_catalog.py --refresh  # re-fetches every item
+
+Output:
+    catalog/index.json          platforms, counts, sources, featured picks
+    catalog/<platform>.json     one file per platform: [title, file, size, md5, region, cover, sha1]
+
+The app verifies every download against the archive SHA-1 carried here and rejects
+rows whose file name, hashes or size do not pass the same checks as SAFE_NAME below.
+"""
+
+import argparse
+import datetime
+import html
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+CACHE = os.path.join(ROOT, ".cache")
+THUMBS = "https://thumbnails.libretro.com/"
+TREES = "https://api.github.com/repos/libretro-thumbnails/"
+
+# id -> platform definition. Each source item was verified live on
+# Internet Archive (not is_dark) with per-title .zip/.7z files at its root.
+PLATFORMS = [
+    {
+        "id": "nes",
+        "name": "Nintendo Entertainment System",
+        "short": "NES",
+        "system": "Nintendo_-_Nintendo_Entertainment_System",
+        "exts": (".zip", ".7z"),
+        "source": "No-Intro_NES",
+    },
+    {
+        "id": "snes",
+        "name": "Super Nintendo",
+        "short": "SNES",
+        "system": "Nintendo_-_Super_Nintendo_Entertainment_System",
+        "exts": (".zip", ".7z"),
+        "source": "No-Intro_Super_Nintendo_SNES",
+    },
+    {
+        "id": "genesis",
+        "name": "SEGA Genesis / Mega Drive",
+        "short": "Genesis",
+        "system": "Sega_-_Mega_Drive_-_Genesis",
+        "exts": (".zip", ".7z"),
+        "source": "nointro.md",
+    },
+    {
+        "id": "gb",
+        "name": "Game Boy",
+        "short": "GB",
+        "system": "Nintendo_-_Game_Boy",
+        "exts": (".zip", ".7z"),
+        "source": "No-Intro_GB",
+    },
+    {
+        "id": "gba",
+        "name": "Game Boy Advance",
+        "short": "GBA",
+        "system": "Nintendo_-_Game_Boy_Advance",
+        "exts": (".zip", ".7z"),
+        "source": "No-Intro_GBA",
+    },
+]
+
+REGION_WORDS = {
+    "USA", "Europe", "Japan", "World", "Asia", "Brazil", "Korea", "China",
+    "Taiwan", "Australia", "France", "Germany", "Spain", "Italy",
+    "Netherlands", "Sweden", "Russia", "Canada", "UK", "Hong Kong",
+    "Scandinavia", "Denmark", "Norway", "Finland", "Mexico", "Portugal",
+}
+REGION_RANK = {"USA": 0, "World": 1, "Europe": 2, "Japan": 3}
+
+TAG_RE = re.compile(r"\s*\(([^()]*)\)")
+BRACKET_RE = re.compile(r"\s*\[[^\[\]]*\]")
+ARTICLE_RE = re.compile(r"^(.*), (The|A|An)$")
+# Must match the app's check (app/lib/catalog.js): one path segment, no control
+# characters, no backslash, not hidden, a .zip or .7z archive.
+SAFE_NAME = re.compile(r"^(?!\.)[^/\\\x00-\x1f\x7f]{1,200}\.(zip|7z)$", re.IGNORECASE)
+HEX = {32: re.compile(r"^[0-9a-f]{32}$"), 40: re.compile(r"^[0-9a-f]{40}$")}
+
+# Curated home-shelf picks: notable titles per platform (substring match on the
+# catalog title). Entries without cover art or a preferred region are skipped.
+CURATED = {
+    "nes": [
+        "Super Mario Bros. 3", "The Legend of Zelda", "Metroid", "Contra", "Mega Man 2",
+        "Castlevania III", "Punch-Out", "Kirby's Adventure", "Excitebike", "DuckTales",
+        "Ninja Gaiden", "Tetris", "River City Ransom", "Dr. Mario", "Blaster Master",
+    ],
+    "snes": [
+        "Super Mario World", "Super Metroid", "The Legend of Zelda - A Link to the Past",
+        "Chrono Trigger", "Final Fantasy III", "Super Castlevania IV", "Mega Man X",
+        "Donkey Kong Country", "Secret of Mana", "Super Mario Kart", "EarthBound",
+        "Yoshi's Island", "F-Zero", "Super Mario RPG", "Contra III",
+    ],
+    "genesis": [
+        "Sonic The Hedgehog", "Streets of Rage 2", "Gunstar Heroes", "Phantasy Star IV",
+        "Shining Force", "Golden Axe", "Castlevania - Bloodlines", "Mega Man - The Wily Wars",
+        "Comix Zone", "Beyond Oasis", "Rocket Knight Adventures", "ToeJam & Earl",
+        "Vectorman", "Ristar", "Shinobi III",
+    ],
+    "gb": [
+        "Tetris", "Super Mario Land", "The Legend of Zelda - Link's Awakening", "Metroid II",
+        "Kirby's Dream Land", "Donkey Kong", "Pokemon Red", "Pokemon Blue", "Wario Land",
+        "Castlevania - The Adventure", "Mega Man - Dr. Wily's Revenge", "Final Fantasy Adventure",
+    ],
+    "gba": [
+        "Pokemon FireRed", "Pokemon Emerald", "The Legend of Zelda - The Minish Cap",
+        "Metroid Fusion", "Metroid - Zero Mission", "Mario Kart - Super Circuit",
+        "Golden Sun", "Fire Emblem", "Advance Wars", "Castlevania - Aria of Sorrow",
+        "Mega Man Battle Network", "Mother 3", "Final Fantasy Tactics Advance",
+    ],
+}
+
+
+def fetch_metadata(identifier, refresh=False):
+    os.makedirs(CACHE, exist_ok=True)
+    path = os.path.join(CACHE, identifier + ".json")
+    if os.path.exists(path) and not refresh:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    url = "https://archive.org/metadata/" + urllib.parse.quote(identifier)
+    request = urllib.request.Request(url, headers={"User-Agent": "ps5-romstore-catalog/1.0"})
+    last_error = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            break
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            last_error = error
+            time.sleep(2 * (attempt + 1))
+    else:
+        raise SystemExit(f"metadata fetch failed for {identifier}: {last_error}")
+    if not payload.get("files"):
+        raise SystemExit(f"{identifier}: no metadata/files (item dark or missing)")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle)
+    return payload
+
+
+def fetch_thumbs(platform, refresh=False):
+    """Map of Named_Boxarts stem -> stem of the real PNG file, cached.
+
+    The GitHub tree API is the authoritative list (the libretro CDN's directory
+    listing is stale: it lacks titles the repository has). Falls back to the
+    CDN listing if the API is unreachable or rate limited.
+
+    Many entries in the repository are git symlinks (e.g. regional aliases like
+    "Foo (USA, Europe).png" -> "Foo (USA).png"). GitHub raw and jsDelivr serve a
+    symlink as its target-path text, not an image, so those stems are resolved
+    here to the file that actually holds the PNG.
+    """
+    os.makedirs(CACHE, exist_ok=True)
+    path = os.path.join(CACHE, "thumbs-" + platform["id"] + ".json")
+    if os.path.exists(path) and not refresh:
+        with open(path, encoding="utf-8") as handle:
+            cached = json.load(handle)
+        if isinstance(cached, dict) and cached.get("v") == 2:
+            return cached["map"]
+    mapping = _thumbs_from_github(platform)
+    if not mapping:
+        mapping = _thumbs_from_cdn(platform)
+    if not mapping:
+        print(f"warning: no thumbnail list for {platform['id']}", file=sys.stderr)
+        return {}
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({"v": 2, "map": mapping}, handle)
+    return mapping
+
+
+def _get(url, timeout=120):
+    headers = {"User-Agent": "ps5-romstore-catalog/1.0"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+RAW = "https://raw.githubusercontent.com/libretro-thumbnails/"
+
+
+def _symlink_targets(system, stems, workers=24):
+    """Target stems of Named_Boxarts symlinks (raw serves the link text as the body)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(stem):
+        url = RAW + system + "/master/Named_Boxarts/" + urllib.parse.quote(stem) + ".png"
+        request = urllib.request.Request(url, headers={"User-Agent": "ps5-romstore-catalog/1.0"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                body = response.read(4096).decode("utf-8", "replace").strip()
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return stem, None
+        if not body or body.startswith("<") or len(body) > 400 or not body.lower().endswith(".png"):
+            return stem, None
+        return stem, body[:-4]
+
+    targets = {}
+    with ThreadPoolExecutor(workers) as pool:
+        for stem, target in pool.map(one, stems):
+            if target and target != stem:
+                targets[stem] = target
+    return targets
+
+
+def _thumbs_from_github(platform):
+    url = TREES + platform["system"] + "/git/trees/master?recursive=1"
+    try:
+        payload = _get(url)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
+        print(f"note: GitHub tree failed for {platform['id']}: {error}", file=sys.stderr)
+        return {}
+    prefix = "Named_Boxarts/"
+    regular = []
+    links = []
+    for item in payload.get("tree", []):
+        path = item.get("path", "")
+        if path.startswith(prefix) and path.lower().endswith(".png") and "/" not in path[len(prefix):]:
+            stem = path[len(prefix):-4]
+            if item.get("mode") == "120000":
+                links.append(stem)
+            else:
+                regular.append(stem)
+    mapping = {stem: stem for stem in regular}
+    if links:
+        targets = _symlink_targets(platform["system"], links)
+        for stem in links:
+            current = stem
+            seen = set()
+            while current in targets and current not in seen:
+                seen.add(current)
+                current = targets[current]
+            if current in mapping:
+                mapping[stem] = current
+        print(f"note: {platform['id']}: {len(links)} symlinked cover names resolved "
+              f"({sum(1 for s in links if s in mapping)} usable)", file=sys.stderr)
+    return mapping
+
+
+def _thumbs_from_cdn(platform):
+    folder = platform["system"].replace("_", " ")
+    url = THUMBS + urllib.parse.quote(folder) + "/Named_Boxarts/"
+    request = urllib.request.Request(url, headers={"User-Agent": "ps5-romstore-catalog/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            body = response.read().decode("utf-8", "replace")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return []
+    stems = []
+    for href in re.findall(r'href="([^"]+)"', body):
+        name = urllib.parse.unquote(html.unescape(href))
+        if name.startswith("../") or "/" in name or not name.lower().endswith(".png"):
+            continue
+        stems.append(name[:-4])
+    return {stem: stem for stem in stems}
+
+
+def parse_name(filename):
+    """No-Intro style name -> (display title, region)."""
+    stem = filename
+    for ext in (".zip", ".7z"):
+        if stem.lower().endswith(ext):
+            stem = stem[: -len(ext)]
+            break
+    region = ""
+    for group in TAG_RE.findall(stem):
+        parts = [part.strip() for part in group.split(",")]
+        if any(part in REGION_WORDS for part in parts):
+            if not region:
+                region = ", ".join(parts)
+    title = TAG_RE.sub("", stem).strip() or stem
+    match = ARTICLE_RE.match(title)
+    if match:
+        title = f"{match.group(2)} {match.group(1)}"
+    return title, region
+
+
+def match_keys(stem):
+    """Normalized lookup keys for a name or thumbnail stem."""
+    clean = BRACKET_RE.sub("", stem)
+    base = TAG_RE.sub("", clean).strip().lower()
+    base = re.sub(r"&", "and", base)
+    base = re.sub(r"[^a-z0-9]+", "", base)
+    regions = []
+    for group in TAG_RE.findall(clean):
+        for part in group.split(","):
+            part = part.strip()
+            if part in REGION_WORDS:
+                regions.append(part)
+    return base, tuple(regions)
+
+
+def build_thumb_index(stems):
+    exact = {}
+    by_pair = {}
+    by_base = {}
+    for stem in stems:
+        base, regions = match_keys(stem)
+        if not base:
+            continue
+        exact.setdefault(stem, stem)
+        by_pair.setdefault((base, regions), []).append(stem)
+        by_base.setdefault(base, []).append((stem, regions))
+    return exact, by_pair, by_base
+
+
+def region_rank(regions):
+    return min((REGION_RANK.get(region, 9) for region in regions), default=9)
+
+
+def find_cover(stem, index):
+    exact, by_pair, by_base = index
+    if stem in exact:
+        return exact[stem]
+    base, regions = match_keys(stem)
+    if not base:
+        return ""
+    candidates = by_pair.get((base, regions))
+    if candidates:
+        return sorted(candidates, key=lambda item: ("[" in item, len(item)))[0]
+    candidates = by_base.get(base)
+    if candidates:
+        usable = [item for item in candidates if not re.search(r"\[[^\]]*\]", item[0])] or candidates
+        return sorted(usable, key=lambda item: (region_rank(item[1]), len(item[0])))[0][0]
+    return ""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--refresh", action="store_true", help="ignore cached metadata and thumbnails")
+    args = parser.parse_args()
+
+    index = {"schema": 2, "platforms": []}
+    featured = []
+    total_games = 0
+    total_bytes = 0
+
+    for platform in PLATFORMS:
+        identifier = platform["source"]
+        payload = fetch_metadata(identifier, refresh=args.refresh)
+        stems = fetch_thumbs(platform, refresh=args.refresh)
+        thumb_index = build_thumb_index(list(stems))
+        entries = []
+        for item in payload.get("files", []):
+            name = item.get("name", "")
+            if not name or name.startswith("_") or "/" in name:
+                continue
+            if not name.lower().endswith(platform["exts"]):
+                continue
+            if not SAFE_NAME.match(name):
+                print(f"skip {identifier}: unsafe file name {name!r}", file=sys.stderr)
+                continue
+            try:
+                size = int(item.get("size", 0))
+            except (TypeError, ValueError):
+                continue
+            md5 = str(item.get("md5", "")).lower()
+            sha1 = str(item.get("sha1", "")).lower()
+            if size <= 0 or not HEX[32].match(md5) or not HEX[40].match(sha1):
+                continue
+            title, region = parse_name(name)
+            file_stem = name.rsplit(".", 1)[0]
+            found = find_cover(file_stem, thumb_index) if stems else ""
+            cover = stems.get(found, found) if found else ""
+            entries.append([title, name, size, md5, region, cover, sha1])
+        if not entries:
+            raise SystemExit(f"{identifier}: no ROM archives found")
+        entries.sort(key=lambda entry: (entry[0].lower(), entry[1].lower()))
+
+        covered = sum(1 for entry in entries if entry[5])
+        out_path = os.path.join(ROOT, platform["id"] + ".json")
+        with open(out_path, "w", encoding="utf-8") as handle:
+            json.dump({"schema": 2, "platform": platform["id"], "games": entries},
+                      handle, ensure_ascii=False, separators=(",", ":"))
+        size_bytes = sum(entry[2] for entry in entries)
+        total_games += len(entries)
+        total_bytes += size_bytes
+        index["platforms"].append({
+            "id": platform["id"],
+            "name": platform["name"],
+            "short": platform["short"],
+            "system": platform["system"],
+            "file": platform["id"] + ".json",
+            "count": len(entries),
+            "bytes": size_bytes,
+            "covered": covered,
+            "source": {
+                "id": identifier,
+                "title": payload.get("metadata", {}).get("title", identifier),
+                "url": "https://archive.org/details/" + identifier,
+            },
+        })
+        print(f"{platform['id']:8} {len(entries):5} titles  {size_bytes / 1e9:6.2f} GB  covers {covered:5} ({100 * covered / len(entries):.0f}%)  ({os.path.getsize(out_path) / 1024:.0f} KB json)")
+
+        # Curated picks with cover art, preferred regions first.
+        wanted = CURATED.get(platform["id"], [])
+        picked = []
+        for query in wanted:
+            needle = query.lower()
+            matches = [entry for entry in entries if entry[5] and needle in entry[0].lower()]
+            if not matches:
+                continue
+
+            def rank(entry):
+                first = entry[4].split(", ")[0] if entry[4] else ""
+                return (REGION_RANK.get(first, 9), len(entry[1]))
+
+            best = sorted(matches, key=rank)[0]
+            if any(item[6] == best[5] for item in picked):
+                continue
+            picked.append([
+                platform["id"], best[0], best[1], best[2], best[3], best[4], best[5],
+                platform["system"], identifier, best[6],
+            ])
+            if len(picked) >= 6:
+                break
+        featured.extend(picked)
+
+    index["generated"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    index["total"] = {"games": total_games, "bytes": total_bytes}
+    index["featured"] = featured
+    with open(os.path.join(ROOT, "index.json"), "w", encoding="utf-8") as handle:
+        json.dump(index, handle, indent=1)
+        handle.write("\n")
+    print(f"total    {total_games:5} titles  {total_bytes / 1e9:6.2f} GB  featured {len(featured)}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

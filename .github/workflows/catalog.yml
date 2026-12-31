@@ -1,0 +1,24 @@
+name: catalog
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rebuild catalog from Internet Archive metadata
+        run: python3 catalog/build_catalog.py --refresh
+      - name: Commit refreshed catalog
+        run: |
+          git config user.name "catalog-refresh"
+          git config user.email "catalog-refresh@users.noreply.github.com"
+          git add catalog/index.json catalog/*.json
+          git diff --cached --quiet || git commit -m "catalog: weekly refresh"
+          git push

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 ROM Store contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 import {FileSystem, Platform} from '@ps5-react/core';
+import {isSafeFile, isSafeId} from './catalog.js';
 
 const TITLE_ID = 'PPSA99521';
 
@@ -52,8 +53,26 @@ export function ensureDir(path) {
   }
 }
 
+// Catalog values are remote: refuse anything that is not one plain segment each.
 export function pathFor(root, platformId, file) {
+  if (!isSafeId(platformId) || !isSafeFile(file)) {
+    throw new Error(`refusing unsafe catalog path ${JSON.stringify(platformId)}/${JSON.stringify(file)}`);
+  }
   return root + '/' + platformId + '/' + file;
+}
+
+export const DEFAULT_SETTINGS = {autoExtract: true, devHooks: false};
+
+export function loadSettings() {
+  const saved = readJson(storagePath('settings'), {});
+  return {
+    autoExtract: typeof saved.autoExtract === 'boolean' ? saved.autoExtract : DEFAULT_SETTINGS.autoExtract,
+    devHooks: saved.devHooks === true,
+  };
+}
+
+export function saveSettings(settings) {
+  return writeJson(storagePath('settings'), settings);
 }
 
 export function readJson(path, fallback) {

@@ -22,4 +22,4 @@ export const COVER_SUBDIR = '/master/Named_Boxarts/';
 export const ARCHIVE_DOWNLOAD = 'https://archive.org/download/';
 export const ARCHIVE_DETAILS = 'https://archive.org/details/';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '1.0.0'; // keep in step with app.json "version" (01.000.000)

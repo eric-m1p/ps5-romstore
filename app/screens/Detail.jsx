@@ -22,6 +22,7 @@ const STATE_LABEL = {
   downloading: 'Downloading',
   verifying: 'Verifying checksum…',
   merging: 'Finishing…',
+  extracting: 'Unpacking…',
 };
 
 function fileKind(file) {
@@ -55,7 +56,7 @@ export function DetailScreen({platform, game, job, installed, installedMap, favo
   recompLink, recompApp, provide, onProvide,
   onDownload, onCancel, onRetry, onRemove, onToggleFavorite, onOpenRelated, onBack}) {
   const active = job && (job.state === 'queued' || job.state === 'probing' || job.state === 'downloading'
-    || job.state === 'verifying' || job.state === 'merging' || job.state === 'active');
+    || job.state === 'verifying' || job.state === 'merging' || job.state === 'active' || job.state === 'extracting');
   const progressed = job && job.total ? clamp01(job.written / job.total) : 0;
   const [tint, setTint] = useState('');
   let provideText = '';
@@ -104,6 +105,7 @@ export function DetailScreen({platform, game, job, installed, installedMap, favo
                 <Tag label={formatBytes(game.size)} />
                 <Tag label={fileKind(game.file)} />
                 {installed ? <Tag label="Installed" tone="good" /> : null}
+                {installed && installed.verified ? <Tag label="Checksum OK" tone="good" /> : null}
               </View>
 
               {installed ? (
@@ -128,7 +130,7 @@ export function DetailScreen({platform, game, job, installed, installedMap, favo
                     {job.speed ? ` · ${formatSpeed(job.speed)}` : ''}
                   </Text>
                   <View className="flex-row gap-3">
-                    <Btn label="Cancel download" tone="danger" onPress={onCancel} />
+                    {job.state !== 'extracting' ? <Btn label="Cancel download" tone="danger" onPress={onCancel} /> : null}
                     <Btn label={favorite ? 'Remove favorite' : 'Add to favorites'} onPress={onToggleFavorite} />
                   </View>
                 </View>
@@ -177,7 +179,7 @@ export function DetailScreen({platform, game, job, installed, installedMap, favo
 
               <View className="gap-2 rounded-2xl border-2 border-edge bg-panel/80 px-6 py-4">
                 <Meta name="File" value={game.file} />
-                <Meta name="Checksum" value={`MD5 ${game.md5}`} />
+                <Meta name="Checksum" value={game.sha1 ? `SHA-1 ${game.sha1} · checked on download` : `MD5 ${game.md5}`} />
                 <Meta name="Source" value={`${ARCHIVE_DETAILS}${game.item}`} />
               </View>
             </View>

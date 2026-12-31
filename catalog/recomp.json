@@ -2,7 +2,7 @@
   "schema": 1,
   "generated": "2026-12-30",
   "source": "https://recompstore.com/catalog.json",
-  "about": "Recompiled PS5 titles that need a ROM from this store. Each link: catalog game md5 -> the RecompStore app, the folder it reads the ROM from and the accepted ROM hashes (verified at build time).",
+  "about": "Recompiled PS5 titles that need a ROM from this store. The app reads only md5 -> app pairs and app names from here; the allowed title IDs and their folders/file names are fixed in app/lib/recomp.js (RECOMP_TARGETS). dir/as/ext below document them; the ROM hashes were verified at build time.",
   "apps": {
     "PPSA98511": {
       "name": "ReKHCoM",
