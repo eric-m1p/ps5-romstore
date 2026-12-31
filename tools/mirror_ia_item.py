@@ -34,6 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 SOURCE = "psx-chd-roms-n"
 TARGET = "psx-chd-roms-n-usa"
 MATCH = "(USA)"
+EXT = ".chd"
 CHUNK = 1024 * 1024
 UA = "ps5-romstore-mirror/1.0 (github.com/eric-m1p/ps5-romstore)"
 
@@ -67,7 +68,7 @@ def source_files():
     files = []
     for item in payload.get("files", []):
         name = item.get("name", "")
-        if not name.lower().endswith(".chd") or MATCH not in name:
+        if not name.lower().endswith(EXT) or (MATCH and MATCH not in name):
             continue
         files.append({"name": name, "size": int(item.get("size") or 0),
                       "md5": str(item.get("md5", "")).lower()})
@@ -123,7 +124,7 @@ def upload(file, path, credentials, create):
         headers["x-archive-auto-make-bucket"] = "1"
         for key, value in TARGET_META.items():
             headers["x-archive-meta-" + key] = value
-    conn = http.client.HTTPSConnection("s3.us.archive.org", timeout=900)
+    conn = http.client.HTTPSConnection("s3.us.archive.org", timeout=3600)
     try:
         conn.putrequest("PUT", "/%s/%s" % (TARGET, name), skip_accept_encoding=True)
         for key, value in headers.items():
@@ -144,16 +145,30 @@ def upload(file, path, credentials, create):
 
 
 def main():
+    global SOURCE, TARGET, MATCH, EXT, TARGET_META
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--budget-minutes", type=float, default=300.0,
                         help="stop cleanly after this long (re-run to continue)")
     parser.add_argument("--workers", type=int, default=6, help="files mirrored at once")
     parser.add_argument("--list", action="store_true", help="print the selection and exit")
+    parser.add_argument("--source", default=SOURCE, help="source item identifier")
+    parser.add_argument("--target", default=TARGET, help="target (open) item identifier")
+    parser.add_argument("--ext", default=EXT, help="file extension to mirror (default .chd)")
+    parser.add_argument("--match", default=MATCH, help="substring required in file names (empty = all)")
+    parser.add_argument("--title", default=TARGET_META["title"], help="target item title")
+    parser.add_argument("--subject", default=TARGET_META["subject"], help="target item subject")
+    parser.add_argument("--description", default=TARGET_META["description"], help="target item description")
     args = parser.parse_args()
+
+    SOURCE, TARGET, MATCH, EXT = args.source, args.target, args.match, args.ext.lower()
+    TARGET_META = dict(TARGET_META, title=args.title, subject=args.subject,
+                       description=args.description,
+                       **{"original-source": "https://archive.org/details/" + SOURCE})
 
     files = source_files()
     total_bytes = sum(f["size"] for f in files)
-    print("source %s: %d USA .chd files, %.1f GB" % (SOURCE, len(files), total_bytes / 1e9), flush=True)
+    print("source %s: %d %s files%s, %.1f GB" % (SOURCE, len(files), EXT, " matching " + MATCH if MATCH else "",
+                                                 total_bytes / 1e9), flush=True)
     if args.list:
         for f in files[:10]:
             print("  %s (%.0f MB)" % (f["name"], f["size"] / 1e6))

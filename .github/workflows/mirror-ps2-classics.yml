@@ -1,0 +1,75 @@
+name: mirror-ps2-classics
+
+# Curated PS2 Classics (PS3 PKG) mirror: the login-gated item
+# alone-in-the-dark-the-new-nightmare ("PS2 Classics", 56 .pkg files, 176 GB —
+# every download answers 401 without an archive.org login) is copied into a new
+# open item, ps2-classics-pkg, so the ROM Store catalog can list these titles
+# and consoles download them with no account. Same runner-side transfer as the
+# PS1 N mirror (mirror-ps1-n-usa.yml), generalized: tools/mirror_ia_item.py
+# takes --source/--target/--ext/--match now.
+#
+# Repository secrets used: IA_COOKIE_USER, IA_COOKIE_SIG, IA_S3_ACCESS,
+# IA_S3_SECRET (already configured for mirror-ps1-n-usa).
+#
+# Dispatch it once (Actions > mirror-ps2-classics > Run workflow). Runs resume:
+# files already in the target item (same name and size) are skipped. A run that
+# spends its time budget stops cleanly and dispatches the next run itself.
+# (No catalog refresh step yet — the catalog builder learns .pkg/.pkg rows when
+# the store gains PS2 Classics support.)
+
+on:
+  workflow_dispatch:
+    inputs:
+      budget_minutes:
+        description: "Stop cleanly after this many minutes (dispatch again to continue)"
+        default: "300"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: mirror-ps2-classics
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Mirror PS2 Classics PKGs into ps2-classics-pkg
+        id: mirror
+        env:
+          IA_COOKIE_USER: ${{ secrets.IA_COOKIE_USER }}
+          IA_COOKIE_SIG: ${{ secrets.IA_COOKIE_SIG }}
+          IA_S3_ACCESS: ${{ secrets.IA_S3_ACCESS }}
+          IA_S3_SECRET: ${{ secrets.IA_S3_SECRET }}
+          BUDGET_MINUTES: ${{ inputs.budget_minutes }}
+        run: |
+          set +e
+          python3 tools/mirror_ia_item.py --budget-minutes "$BUDGET_MINUTES" \
+            --source alone-in-the-dark-the-new-nightmare \
+            --target ps2-classics-pkg \
+            --ext .pkg --match "" \
+            --title "PS2 Classics (PS3 PKG) - open mirror" \
+            --subject "PlayStation 2; PS2 Classics; PKG; PS3; curated; romset" \
+            --description "Curated PS2 Classics packages (PS3 .pkg) from the login-restricted Internet Archive item alone-in-the-dark-the-new-nightmare. Mirrored so the PS5 ROM Store catalog (github.com/eric-m1p/ps5-romstore) can list these titles without a login. Files are unchanged copies of https://archive.org/details/alone-in-the-dark-the-new-nightmare"
+          code=$?
+          set -e
+          case "$code" in
+            0) echo "complete=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "complete=false" >> "$GITHUB_OUTPUT"
+               echo "::notice::Partial run (time budget); dispatch again to continue." ;;
+            *) exit "$code" ;;
+          esac
+
+      - name: Continue with the next batch
+        if: success() && steps.mirror.outputs.complete == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUDGET_MINUTES: ${{ inputs.budget_minutes }}
+        run: |
+          gh workflow run mirror-ps2-classics.yml --repo "$GITHUB_REPOSITORY" -f budget_minutes="$BUDGET_MINUTES"
+          echo "::notice::Dispatched the next batch."
