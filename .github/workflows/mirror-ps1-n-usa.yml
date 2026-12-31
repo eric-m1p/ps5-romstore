@@ -1,0 +1,76 @@
+name: mirror-ps1-n-usa
+
+# One-time mirror: the USA discs of the login-gated Internet Archive item
+# psx-chd-roms-n ("PSX CHD ROMS N" - every download answers 401 without an
+# archive.org login) are copied into a new open item, psx-chd-roms-n-usa, so the
+# ROM Store catalog can list the N titles and consoles download them with no
+# account. The transfer runs on the runner, not on a laptop.
+#
+# Repository secrets required (Settings > Secrets and variables > Actions):
+#   IA_COOKIE_USER  logged-in-user cookie value (email, URL-encoded: name%40example.com)
+#   IA_COOKIE_SIG   logged-in-sig cookie value (from a logged-in archive.org session)
+#   IA_S3_ACCESS    archive.org S3 access key   (https://archive.org/account/s3.php)
+#   IA_S3_SECRET    archive.org S3 secret key
+#
+# Dispatch it (Actions > mirror-ps1-n-usa > Run workflow). Runs resume: files
+# already in the target item (same name and size) are skipped, a run stops
+# cleanly before its time budget, so dispatch again until the job's summary says
+# "complete". On the complete run the catalog is rebuilt and committed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      budget_minutes:
+        description: "Stop cleanly after this many minutes (dispatch again to continue)"
+        default: "300"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror-ps1-n-usa
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Mirror USA discs into psx-chd-roms-n-usa
+        id: mirror
+        env:
+          IA_COOKIE_USER: ${{ secrets.IA_COOKIE_USER }}
+          IA_COOKIE_SIG: ${{ secrets.IA_COOKIE_SIG }}
+          IA_S3_ACCESS: ${{ secrets.IA_S3_ACCESS }}
+          IA_S3_SECRET: ${{ secrets.IA_S3_SECRET }}
+          BUDGET_MINUTES: ${{ inputs.budget_minutes }}
+        run: |
+          set +e
+          python3 tools/mirror_ia_item.py --budget-minutes "$BUDGET_MINUTES"
+          code=$?
+          set -e
+          case "$code" in
+            0) echo "complete=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "complete=false" >> "$GITHUB_OUTPUT"
+               echo "::notice::Partial run (time budget); dispatch again to continue." ;;
+            *) exit "$code" ;;
+          esac
+
+      - name: Refresh catalog
+        if: steps.mirror.outputs.complete == 'true'
+        env:
+          # Authenticated GitHub tree API calls (cover lists) as in catalog.yml.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 catalog/build_catalog.py
+          git config user.name "catalog-refresh"
+          git config user.email "catalog-refresh@users.noreply.github.com"
+          git add catalog/*.json
+          if git diff --cached --quiet; then
+            echo "Catalog unchanged."
+            exit 0
+          fi
+          git commit -m "catalog: add PS1 N titles (USA CHD mirror psx-chd-roms-n-usa)"
+          git push

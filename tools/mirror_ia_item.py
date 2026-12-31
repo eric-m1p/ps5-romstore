@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Mirror the USA discs of a login-gated Internet Archive item into an open item.
+
+Source: psx-chd-roms-n  ("PSX CHD ROMS N", in archive.org's `loggedin` collection:
+every file answers 401/403 without a logged-in cookie). Target: a new open item
+(psx-chd-roms-n-usa) created and filled by this script, so the ROM Store catalog
+can list the N titles and every console downloads them without an account.
+
+Runs on a GitHub Actions runner (workflow mirror-ps1-n.yml); needs four secrets:
+  IA_COOKIE_USER  logged-in-user cookie (email, URL-encoded: name%40example.com)
+  IA_COOKIE_SIG   logged-in-sig cookie
+  IA_S3_ACCESS    archive.org S3 access key  (https://archive.org/account/s3.php)
+  IA_S3_SECRET    archive.org S3 secret key
+
+Resumable: files already in the target item (same name and size) are skipped, a
+run stops cleanly when its time budget is spent (exit 3) and can simply be
+dispatched again until it prints "complete" (exit 0).
+"""
+import argparse
+import hashlib
+import http.client
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+SOURCE = "psx-chd-roms-n"
+TARGET = "psx-chd-roms-n-usa"
+MATCH = "(USA)"
+CHUNK = 1024 * 1024
+UA = "ps5-romstore-mirror/1.0 (github.com/eric-m1p/ps5-romstore)"
+
+# Item metadata written when the target item is created on the first upload.
+TARGET_META = {
+    "mediatype": "software",
+    "collection": "opensource_media",
+    "title": "PSX CHD ROMS N (USA) - Redump CHD",
+    "creator": "ROM Store",
+    "subject": "PlayStation; PSX; PS1; CHD; Redump; USA; romset",
+    "description": (
+        "USA discs of the PlayStation Redump CHD set, letter N (the source item "
+        "psx-chd-roms-n is in archive.org's logged-in collection). Mirrored so the "
+        "PS5 ROM Store catalog (github.com/eric-m1p/ps5-romstore) can list these "
+        "titles without a login. Files are unchanged copies of "
+        "https://archive.org/details/psx-chd-roms-n"
+    ),
+    "original-source": "https://archive.org/details/psx-chd-roms-n",
+}
+
+
+def metadata(identifier):
+    url = "https://archive.org/metadata/" + urllib.parse.quote(identifier)
+    request = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(request, timeout=90) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def source_files():
+    payload = metadata(SOURCE)
+    files = []
+    for item in payload.get("files", []):
+        name = item.get("name", "")
+        if not name.lower().endswith(".chd") or MATCH not in name:
+            continue
+        files.append({"name": name, "size": int(item.get("size") or 0),
+                      "md5": str(item.get("md5", "")).lower()})
+    files.sort(key=lambda entry: entry["name"])
+    return files
+
+
+def target_sizes():
+    try:
+        payload = metadata(TARGET)
+    except urllib.error.HTTPError:
+        return {}
+    except Exception:
+        return {}
+    if not payload or not payload.get("files"):
+        return {}
+    return {item["name"]: int(item.get("size") or 0) for item in payload["files"]
+            if not item["name"].startswith("_")}
+
+
+def download(file, cookies, destination):
+    """Download one source file with the logged-in cookies; verify size and md5."""
+    url = "https://archive.org/download/%s/%s" % (SOURCE, urllib.parse.quote(file["name"]))
+    request = urllib.request.Request(url, headers={"User-Agent": UA, "Cookie": cookies})
+    digest = hashlib.md5()
+    written = 0
+    with urllib.request.urlopen(request, timeout=600) as response, open(destination, "wb") as out:
+        while True:
+            chunk = response.read(CHUNK)
+            if not chunk:
+                break
+            out.write(chunk)
+            digest.update(chunk)
+            written += len(chunk)
+    if written != file["size"]:
+        raise RuntimeError("size mismatch: got %d, expected %d" % (written, file["size"]))
+    if file["md5"] and digest.hexdigest() != file["md5"]:
+        raise RuntimeError("md5 mismatch: got %s, expected %s" % (digest.hexdigest(), file["md5"]))
+
+
+def upload(file, path, credentials, create):
+    """PUT one file into the target item through the archive.org S3 endpoint."""
+    access, secret = credentials
+    name = urllib.parse.quote(file["name"])
+    headers = {
+        "Authorization": "LOW %s:%s" % (access, secret),
+        "x-archive-queue-derive": "0",
+        "User-Agent": UA,
+        "Content-Type": "application/octet-stream",
+        "Content-Length": str(file["size"]),
+    }
+    if create:
+        headers["x-archive-auto-make-bucket"] = "1"
+        for key, value in TARGET_META.items():
+            headers["x-archive-meta-" + key] = value
+    conn = http.client.HTTPSConnection("s3.us.archive.org", timeout=900)
+    try:
+        conn.putrequest("PUT", "/%s/%s" % (TARGET, name), skip_accept_encoding=True)
+        for key, value in headers.items():
+            conn.putheader(key, value)
+        conn.endheaders()
+        with open(path, "rb") as handle:
+            while True:
+                chunk = handle.read(CHUNK)
+                if not chunk:
+                    break
+                conn.send(chunk)
+        response = conn.getresponse()
+        body = response.read(4096).decode("utf-8", "replace")
+        if response.status not in (200, 201):
+            raise RuntimeError("upload HTTP %s: %s" % (response.status, body[:300]))
+    finally:
+        conn.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--budget-minutes", type=float, default=300.0,
+                        help="stop cleanly after this long (re-run to continue)")
+    parser.add_argument("--list", action="store_true", help="print the selection and exit")
+    args = parser.parse_args()
+
+    files = source_files()
+    total_bytes = sum(f["size"] for f in files)
+    print("source %s: %d USA .chd files, %.1f GB" % (SOURCE, len(files), total_bytes / 1e9), flush=True)
+    if args.list:
+        for f in files[:10]:
+            print("  %s (%.0f MB)" % (f["name"], f["size"] / 1e6))
+        print("  ...")
+        return 0
+
+    cookie_user = os.environ.get("IA_COOKIE_USER", "")
+    cookie_sig = os.environ.get("IA_COOKIE_SIG", "")
+    access = os.environ.get("IA_S3_ACCESS", "")
+    secret = os.environ.get("IA_S3_SECRET", "")
+    missing = [name for name, value in (("IA_COOKIE_USER", cookie_user), ("IA_COOKIE_SIG", cookie_sig),
+                                        ("IA_S3_ACCESS", access), ("IA_S3_SECRET", secret)) if not value]
+    if missing:
+        print("missing repository secrets: " + ", ".join(missing), file=sys.stderr)
+        return 1
+    cookies = "logged-in-user=%s; logged-in-sig=%s" % (cookie_user, cookie_sig)
+
+    existing = target_sizes()
+    todo = [f for f in files if existing.get(f["name"]) != f["size"]]
+    print("target %s: %d/%d already present, %d to mirror" % (TARGET, len(files) - len(todo), len(files), len(todo)), flush=True)
+    if not todo:
+        print("complete: nothing to mirror", flush=True)
+        return 0
+
+    scratch = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "mirror-ps1-n")
+    os.makedirs(scratch, exist_ok=True)
+    started = time.time()
+    budget = args.budget_minutes * 60
+    created = bool(existing)
+    failures = []
+    done_bytes = 0
+    done_count = 0
+    for index, file in enumerate(todo, 1):
+        if time.time() - started > budget:
+            print("budget reached after %d files; %d left - dispatch again to continue"
+                  % (done_count, len(todo) - done_count), flush=True)
+            return 3
+        path = os.path.join(scratch, "part.bin")
+        ok = False
+        for attempt in range(1, 4):
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+                download(file, cookies, path)
+                upload(file, path, (access, secret), create=not created)
+                created = True
+                if os.path.exists(path):
+                    os.remove(path)
+                ok = True
+                break
+            except Exception as error:  # retried; recorded below if all attempts fail
+                print("  retry %d/3 %s: %s" % (attempt, file["name"], str(error)[:200]), flush=True)
+                time.sleep(5 * attempt)
+        if not ok:
+            failures.append(file["name"])
+            continue
+        done_bytes += file["size"]
+        done_count += 1
+        elapsed = max(1.0, time.time() - started)
+        rate = done_bytes / elapsed / 1e6
+        left = len(todo) - done_count
+        print("[%d/%d] %s  %.0f MB  | %.1f GB done, %.1f MB/s, %d left"
+              % (index, len(todo), file["name"], file["size"] / 1e6, done_bytes / 1e9, rate, left), flush=True)
+
+    if failures:
+        print("FAILED %d file(s): %s" % (len(failures), ", ".join(failures[:10])), file=sys.stderr, flush=True)
+        return 1
+    print("complete: %d files mirrored (%.1f GB this run), %.1f min"
+          % (done_count, done_bytes / 1e9, (time.time() - started) / 60), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -111,7 +111,9 @@ PLATFORMS = [
         # extraction (the store keeps the image as is). "#" and "A-Z" live in differently named
         # items. The letter N item (psx-chd-roms-n) is login-restricted on archive.org (HTTP 401
         # without an account), so it is left out; the single-item USA CHD set
-        # (PS1_US_CHD_Arquivista) is login-restricted the same way.
+        # download (PS1_US_CHD_Arquivista) is login-restricted the same way. An optional
+        # source fills that gap once the mirror workflow (mirror-ps1-n-usa.yml) has copied
+        # the item's USA discs into the open item psx-chd-roms-n-usa.
         "id": "ps1",
         "name": "PlayStation",
         "short": "PS1",
@@ -126,6 +128,7 @@ PLATFORMS = [
             "psx-chd-roms-o", "psx-chd-roms-p", "psx-chd-roms-q", "psx-chd-roms-r",
             "psx-chd-roms-s", "twisted-metal-4-usa", "um-jammer-lammy-europe-en-fr-de-es-it",
             "psx-chd-roms-u-z",
+            {"id": "psx-chd-roms-n-usa", "optional": True},
         ],
         "source": {
             "id": "psx-chd-roms",
@@ -501,13 +504,22 @@ def main():
 
     for platform in PLATFORMS:
         multi = "sources" in platform
-        identifiers = platform["sources"] if multi else [platform["source"]]
+        specs = platform["sources"] if multi else [platform["source"]]
+        identifiers = [spec["id"] if isinstance(spec, dict) else spec for spec in specs]
+        optional = {spec["id"] for spec in specs if isinstance(spec, dict) and spec.get("optional")}
         stems = fetch_thumbs(platform, refresh=args.refresh)
         thumb_index = build_thumb_index(list(stems))
         entries = []
         payload = None
         for identifier in identifiers:
-            payload = fetch_metadata(identifier, refresh=args.refresh)
+            try:
+                payload = fetch_metadata(identifier, refresh=args.refresh)
+            except SystemExit as error:
+                if identifier in optional:
+                    print(f"note: {platform['id']}: optional source {identifier} skipped ({error})",
+                          file=sys.stderr)
+                    continue
+                raise
             for item in payload.get("files", []):
                 name = item.get("name", "")
                 if not name or name.startswith("_") or "/" in name:
