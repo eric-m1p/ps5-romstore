@@ -59,7 +59,7 @@ export async function fetchIndex() {
   if (!data || !Array.isArray(data.platforms)) throw new Error('catalog index: unexpected format');
   const platforms = data.platforms.filter(validPlatform);
   if (platforms.length !== data.platforms.length) {
-    console.warn(`ROM Store: dropped ${data.platforms.length - platforms.length} invalid platform entries`);
+    console.warn(`RomStore: dropped ${data.platforms.length - platforms.length} invalid platform entries`);
   }
   if (!platforms.length) throw new Error('catalog index: no valid platforms');
   return {...data, platforms};
@@ -110,7 +110,7 @@ export async function fetchPlatform(platform) {
     if (isValidGame(game)) games.push(game);
   }
   if (games.length !== data.games.length) {
-    console.warn(`ROM Store: ${platform.id}: dropped ${data.games.length - games.length} invalid rows`);
+    console.warn(`RomStore: ${platform.id}: dropped ${data.games.length - games.length} invalid rows`);
   }
   if (!games.length && data.games.length) {
     throw new Error(`${platform.short} catalog: no valid entries (catalog older than this app?)`);

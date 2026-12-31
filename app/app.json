@@ -2,7 +2,7 @@
   "$schema": "../ps5-react/app.schema.json",
   "titleId": "PPSA99521",
   "contentId": "UP9000-PPSA99521_00-ROMSTORE00000000",
-  "name": "ROM Store",
+  "name": "RomStore",
   "version": "01.000.000",
   "render": {
     "width": 1920,

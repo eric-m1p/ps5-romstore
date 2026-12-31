@@ -219,7 +219,7 @@ function App() {
     try {
       extracted = await extractBeside(destination, folder, folder + '/.extract-' + job.md5);
     } catch (error) {
-      console.warn('ROM Store: extraction failed, keeping the archive:', errorText(error));
+      console.warn('RomStore: extraction failed, keeping the archive:', errorText(error));
       return {path: destination, archive: destination, extracted: [], note: 'kept as archive: ' + errorText(error)};
     }
     let archive = '';
@@ -292,7 +292,7 @@ function App() {
       await task.done;
     } catch (error) {
       const cancelled = String(error && error.name) === 'AbortError';
-      if (!cancelled) console.warn('ROM Store download failed:', errorText(error));
+      if (!cancelled) console.warn('RomStore download failed:', errorText(error));
       finishJob(job, cancelled ? 'cancelled' : 'failed', cancelled ? '' : errorText(error));
       pumpRef.current();
       return;

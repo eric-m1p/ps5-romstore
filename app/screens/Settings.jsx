@@ -47,7 +47,7 @@ export function SettingsScreen({root, storage, index, settings, onChangeSetting,
           <Row name="Catalog" value={CATALOG_BASE} />
           <Row name="Catalog built" value={data ? String(data.generated || '') : 'not loaded'} />
           <Row name="Titles" value={data && data.total ? `${formatCount(data.total.games)} · ${formatBytes(data.total.bytes)}` : 'not loaded'} />
-          <Row name="Version" value={`ROM Store ${APP_VERSION} · PPSA99521`} />
+          <Row name="Version" value={`RomStore ${APP_VERSION} · PPSA99521`} />
           <Row name="Sources" value="Archive files: Internet Archive (No-Intro sets) · Box art: libretro-thumbnails · Catalog: this repo on GitHub" />
         </View>
         <View className="flex-row gap-3">

@@ -102,7 +102,7 @@ export function HomeScreen({index, installed, favorites, downloadsDetail, onOpen
             <View className="flex-row items-end justify-between">
               <View className="gap-1">
                 <Text className="font-inter text-xs text-accent tracking-widest">LIBRARY</Text>
-                <Text className="font-inter text-3xl text-white">ROM Store</Text>
+                <Text className="font-inter text-3xl text-white">RomStore</Text>
               </View>
               <View className="items-end">
                 <Text className="font-inter text-lg text-white">{formatCount(total)} titles</Text>
