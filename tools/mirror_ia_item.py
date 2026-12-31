@@ -6,15 +6,17 @@ every file answers 401/403 without a logged-in cookie). Target: a new open item
 (psx-chd-roms-n-usa) created and filled by this script, so the ROM Store catalog
 can list the N titles and every console downloads them without an account.
 
-Runs on a GitHub Actions runner (workflow mirror-ps1-n.yml); needs four secrets:
+Runs on a GitHub Actions runner (workflow mirror-ps1-n-usa.yml); needs four secrets:
   IA_COOKIE_USER  logged-in-user cookie (email, URL-encoded: name%40example.com)
   IA_COOKIE_SIG   logged-in-sig cookie
   IA_S3_ACCESS    archive.org S3 access key  (https://archive.org/account/s3.php)
   IA_S3_SECRET    archive.org S3 secret key
 
-Resumable: files already in the target item (same name and size) are skipped, a
-run stops cleanly when its time budget is spent (exit 3) and can simply be
-dispatched again until it prints "complete" (exit 0).
+One archive.org download connection is throttled to about 1 MB/s, so several
+files are mirrored at once (each worker downloads a whole file, verifies its
+md5, uploads it, deletes it). Resumable: files already in the target item (same
+name and size) are skipped, a run stops cleanly when its time budget is spent
+(exit 3) and can simply be dispatched again until it prints "complete" (exit 0).
 """
 import argparse
 import hashlib
@@ -22,10 +24,12 @@ import http.client
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 SOURCE = "psx-chd-roms-n"
 TARGET = "psx-chd-roms-n-usa"
@@ -67,7 +71,7 @@ def source_files():
             continue
         files.append({"name": name, "size": int(item.get("size") or 0),
                       "md5": str(item.get("md5", "")).lower()})
-    files.sort(key=lambda entry: entry["name"])
+    files.sort(key=lambda entry: (entry["size"], entry["name"]))
     return files
 
 
@@ -90,7 +94,7 @@ def download(file, cookies, destination):
     request = urllib.request.Request(url, headers={"User-Agent": UA, "Cookie": cookies})
     digest = hashlib.md5()
     written = 0
-    with urllib.request.urlopen(request, timeout=600) as response, open(destination, "wb") as out:
+    with urllib.request.urlopen(request, timeout=180) as response, open(destination, "wb") as out:
         while True:
             chunk = response.read(CHUNK)
             if not chunk:
@@ -143,6 +147,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--budget-minutes", type=float, default=300.0,
                         help="stop cleanly after this long (re-run to continue)")
+    parser.add_argument("--workers", type=int, default=6, help="files mirrored at once")
     parser.add_argument("--list", action="store_true", help="print the selection and exit")
     args = parser.parse_args()
 
@@ -168,7 +173,8 @@ def main():
 
     existing = target_sizes()
     todo = [f for f in files if existing.get(f["name"]) != f["size"]]
-    print("target %s: %d/%d already present, %d to mirror" % (TARGET, len(files) - len(todo), len(files), len(todo)), flush=True)
+    print("target %s: %d/%d already present, %d to mirror"
+          % (TARGET, len(files) - len(todo), len(files), len(todo)), flush=True)
     if not todo:
         print("complete: nothing to mirror", flush=True)
         return 0
@@ -176,48 +182,76 @@ def main():
     scratch = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "mirror-ps1-n")
     os.makedirs(scratch, exist_ok=True)
     started = time.time()
-    budget = args.budget_minutes * 60
+    deadline = started + args.budget_minutes * 60
     created = bool(existing)
-    failures = []
-    done_bytes = 0
-    done_count = 0
-    for index, file in enumerate(todo, 1):
-        if time.time() - started > budget:
-            print("budget reached after %d files; %d left - dispatch again to continue"
-                  % (done_count, len(todo) - done_count), flush=True)
-            return 3
-        path = os.path.join(scratch, "part.bin")
-        ok = False
+    create_lock = threading.Lock()
+    report_lock = threading.Lock()
+    state = {"done": 0, "bytes": 0, "failures": [], "skipped": 0, "exceeded": False}
+
+    def mirror_one(file, force_create):
+        """Returns True when the file was mirrored, False on failure."""
+        nonlocal created
+        path = os.path.join(scratch, "part-%s.bin" % hashlib.md5(file["name"].encode()).hexdigest()[:10])
         for attempt in range(1, 4):
             try:
                 if os.path.exists(path):
                     os.remove(path)
                 download(file, cookies, path)
-                upload(file, path, (access, secret), create=not created)
-                created = True
+                with create_lock:
+                    create = force_create or not created
+                upload(file, path, (access, secret), create=create)
+                with create_lock:
+                    created = True
                 if os.path.exists(path):
                     os.remove(path)
-                ok = True
-                break
-            except Exception as error:  # retried; recorded below if all attempts fail
+                return True
+            except Exception as error:
                 print("  retry %d/3 %s: %s" % (attempt, file["name"], str(error)[:200]), flush=True)
                 time.sleep(5 * attempt)
-        if not ok:
-            failures.append(file["name"])
-            continue
-        done_bytes += file["size"]
-        done_count += 1
-        elapsed = max(1.0, time.time() - started)
-        rate = done_bytes / elapsed / 1e6
-        left = len(todo) - done_count
-        print("[%d/%d] %s  %.0f MB  | %.1f GB done, %.1f MB/s, %d left"
-              % (index, len(todo), file["name"], file["size"] / 1e6, done_bytes / 1e9, rate, left), flush=True)
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+        return False
 
-    if failures:
-        print("FAILED %d file(s): %s" % (len(failures), ", ".join(failures[:10])), file=sys.stderr, flush=True)
+    def work(file, force_create=False):
+        if time.time() > deadline:
+            with report_lock:
+                state["skipped"] += 1
+                state["exceeded"] = True
+            return
+        if mirror_one(file, force_create):
+            with report_lock:
+                state["done"] += 1
+                state["bytes"] += file["size"]
+                elapsed = max(1.0, time.time() - started)
+                print("[done %d/%d] %s  %.0f MB  | %.1f GB, %.1f MB/s avg, %.0f min in"
+                      % (state["done"], len(todo), file["name"], file["size"] / 1e6,
+                         state["bytes"] / 1e9, state["bytes"] / elapsed / 1e6, elapsed / 60), flush=True)
+        else:
+            with report_lock:
+                state["failures"].append(file["name"])
+
+    # Create the item with its first (smallest) file alone, then mirror the rest in parallel.
+    first, rest = todo[0], todo[1:]
+    if not created:
+        work(first, force_create=True)
+    else:
+        rest = todo
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        list(pool.map(work, rest))
+
+    if state["failures"]:
+        print("FAILED %d file(s): %s" % (len(state["failures"]), ", ".join(state["failures"][:10])),
+              file=sys.stderr, flush=True)
         return 1
+    if state["exceeded"]:
+        print("budget reached: %d mirrored this run, %d left - dispatch again to continue"
+              % (state["done"], state["skipped"]), flush=True)
+        return 3
     print("complete: %d files mirrored (%.1f GB this run), %.1f min"
-          % (done_count, done_bytes / 1e9, (time.time() - started) / 60), flush=True)
+          % (state["done"], state["bytes"] / 1e9, (time.time() - started) / 60), flush=True)
     return 0
 
 
