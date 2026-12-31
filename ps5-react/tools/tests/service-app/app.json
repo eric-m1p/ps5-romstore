@@ -1,0 +1,12 @@
+{
+  "titleId": "PPSA99999",
+  "contentId": "UP9000-PPSA99999_00-SERVICETEST00000",
+  "name": "Service test",
+  "version": "01.000.000",
+  "render": {"width": 1280, "height": 720},
+  "surface": {"width": 1920, "height": 1080},
+  "timeoutSeconds": 0,
+  "networking": true,
+  "filesystemAccess": "console",
+  "resources": ["i18n/locales", "catalog.json"]
+}

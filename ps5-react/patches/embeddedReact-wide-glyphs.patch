@@ -1,0 +1,139 @@
+Embedded React: glyph metrics past 255 px.
+
+Modified from Embedded React (Apache-2.0, Copyright 2026 Cory Lamming) at the
+revision pinned in dependencies.lock.json, after the patches listed before this
+one there. Changed files: engine/include/font_bitmap.h,
+engine/text/text_renderer.c, bridges/quickjs/js/assets/bake-font.mjs.
+Not proposed upstream: PS5 React maintains this change here.
+
+A glyph's size and advance were 8 bits and its bearings signed 8 bits, so a
+heading at a 3840 px render could not be baked (a 180 px per-mille sign is
+260 px wide), its descenders' top bearing passed 127, and the baker clamped
+advances and line heights to 255. They are 16 bits now, and the text renderer's
+row buffers hold a 512 px glyph.
+
+diff --git a/bridges/quickjs/js/assets/bake-font.mjs b/bridges/quickjs/js/assets/bake-font.mjs
+index 96a28316..e3b2e2f1 100644
+--- a/bridges/quickjs/js/assets/bake-font.mjs
++++ b/bridges/quickjs/js/assets/bake-font.mjs
+@@ -244,6 +244,9 @@ export function applyCoverageGamma(cov, gamma) {
+   return Array.from(cov, c => table[c]);
+ }
+ 
++// The text renderer's row buffers (ERUI_GLYPH_ROW_PIXELS in text_renderer.c).
++const MAX_GLYPH_PX = 512;
++
+ /**
+  * Rasterizes a single codepoint into a glyph record + appended bitmap bytes.
+  *
+@@ -258,9 +261,9 @@ function bakeGlyph(font, cp, pixelSize, baseline, scale, bpp, gamma = 1) {
+   const steps = Math.max(6, Math.ceil(pixelSize / 3));
+   const r = rasterize(glyph.getPath(0, baseline, pixelSize), {ss, steps});
+ 
+-  if (r.width > 255 || r.height > 255) {
++  if (r.width > MAX_GLYPH_PX || r.height > MAX_GLYPH_PX) {
+     throw new Error(
+-      `glyph U+${cp.toString(16)} is ${r.width}x${r.height}px — exceeds the uint8 glyph limit`,
++      `glyph U+${cp.toString(16)} is ${r.width}x${r.height}px — exceeds the ${MAX_GLYPH_PX} px glyph limit`,
+     );
+   }
+   const glyphRec = {
+@@ -269,7 +272,7 @@ function bakeGlyph(font, cp, pixelSize, baseline, scale, bpp, gamma = 1) {
+     height: r.height,
+     xOffset: r.xOffset,
+     yOffset: r.yOffset,
+-    advance: Math.min(advance, 255),
++    advance: advance,
+   };
+   const bytes =
+     r.width > 0 && r.height > 0
+@@ -344,7 +347,7 @@ export function bakeFont({
+ 
+     baked.push({
+       pixelSize,
+-      lineHeight: Math.min(lineHeight, 255),
++      lineHeight: lineHeight,
+       baseline: Math.min(baseline, 255),
+       first: ASCII_FIRST,
+       last: ASCII_LAST,
+diff --git a/engine/include/font_bitmap.h b/engine/include/font_bitmap.h
+index 4665adac..3d5dfb93 100644
+--- a/engine/include/font_bitmap.h
++++ b/engine/include/font_bitmap.h
+@@ -44,17 +44,18 @@
+  * @brief Metrics and bitmap location for a single glyph.
+  *
+  * bitmap_offset is a uint32_t so multi-BPP font atlases can address offsets beyond
+- * the uint16_t range. The struct is 12 bytes on all targets (4-byte aligned).
++ * the uint16_t range. The metrics are 16-bit because a heading at a 3840 px render passes 255 px a glyph,
++ * and its bearings 127. The struct is 16 bytes on all targets (4-byte aligned).
+  */
+ typedef struct
+ {
+     uint32_t bitmap_offset; /**< Byte offset into the font bitmap array. */
+-    uint8_t width;          /**< Glyph bitmap width in pixels. */
+-    uint8_t height;         /**< Glyph bitmap height in pixels. */
+-    int8_t x_offset;        /**< Horizontal bearing from the cursor origin to the glyph's left edge. */
+-    int8_t y_offset;        /**< Vertical bearing from the cursor baseline to the glyph's top edge. */
+-    uint8_t advance;        /**< Cursor advance in pixels after drawing this glyph. */
+-    uint8_t _pad[3];        /**< Explicit padding to maintain 12-byte struct size. */
++    uint16_t width;         /**< Glyph bitmap width in pixels. */
++    uint16_t height;        /**< Glyph bitmap height in pixels. */
++    int16_t x_offset;       /**< Horizontal bearing from the cursor origin to the glyph's left edge. */
++    int16_t y_offset;       /**< Vertical bearing from the cursor baseline to the glyph's top edge. */
++    uint16_t advance;       /**< Cursor advance in pixels after drawing this glyph. */
++    uint16_t _pad;          /**< Explicit padding to a 16-byte struct. */
+ } GlyphInfo;
+ 
+ /**
+@@ -86,9 +87,9 @@ typedef struct
+     uint16_t extras_count;    /**< Number of entries in the extra array. */
+     uint16_t first;           /**< First codepoint covered by the dense glyphs array. */
+     uint16_t last;            /**< Last codepoint covered by the dense glyphs array. */
+-    uint8_t pixel_size;       /**< Nominal font size in pixels (cap height). */
+-    uint8_t line_height;      /**< Recommended line height including leading. */
+-    uint8_t baseline;         /**< Distance from the top of the line box to the text baseline. */
++    uint16_t pixel_size;      /**< Nominal font size in pixels (cap height). */
++    uint16_t line_height;     /**< Recommended line height including leading. */
++    uint16_t baseline;        /**< Distance from the top of the line box to the text baseline. */
+     uint8_t format;           /**< Bits per pixel: 1, 2, 4, or 8 (ERUI_FONT_FMT_* constants). 0 treated as 1-bit. */
+ } BitmapFont;
+ 
+diff --git a/engine/text/text_renderer.c b/engine/text/text_renderer.c
+index 3d2e4b0f..3e6f31ce 100644
+--- a/engine/text/text_renderer.c
++++ b/engine/text/text_renderer.c
+@@ -31,6 +31,9 @@
+ /** @brief Maximum line count tracked per er_text_render() call. */
+ #define TEXT_MAX_LINES 64
+ 
++/** @brief Widest glyph bitmap the row buffers hold (MAX_GLYPH_PX in the font baker). */
++#define ERUI_GLYPH_ROW_PIXELS 512
++
+ /** @brief Per-row italic shear factor.  Each row shifts right by (g->height - 1 - row) * this value. */
+ #define ITALIC_SLOPE 0.2f
+ 
+@@ -281,10 +284,10 @@ static void draw_glyph_aa(const GlyphInfo* g,
+     /* Scratch buffers: cov_buf holds unpacked source coverage; out_cov holds the
+      * (optionally blended) coverage that feeds the final premultiplied row; row_buf
+      * is the premultiplied ARGB output passed to er_blit_copy.  All sized for the
+-     * maximum glyph width (256) plus one extra slot for the italic fractional tail. */
+-    uint8_t cov_buf[256];
+-    uint8_t out_cov_buf[257];
+-    uint32_t row_buf[257];
++     * maximum glyph width plus one extra slot for the italic fractional tail. */
++    uint8_t cov_buf[ERUI_GLYPH_ROW_PIXELS];
++    uint8_t out_cov_buf[ERUI_GLYPH_ROW_PIXELS + 1];
++    uint32_t row_buf[ERUI_GLYPH_ROW_PIXELS + 1];
+ 
+     for (int row = 0; row < (int)g->height; row++)
+     {
+@@ -997,7 +1000,7 @@ void er_text_draw_coverage(const uint8_t* coverage,
+ {
+     if (width <= 0 || height <= 0 || width > 255 || height > 255)
+         return;
+-    const GlyphInfo g = {.bitmap_offset = 0U, .width = (uint8_t)width, .height = (uint8_t)height};
++    const GlyphInfo g = {.bitmap_offset = 0U, .width = (uint16_t)width, .height = (uint16_t)height};
+     draw_glyph_aa(&g, coverage, ERUI_FONT_FMT_8BIT, x, y, clip, color, italic);
+ }
+ 

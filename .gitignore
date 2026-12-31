@@ -1,0 +1,8 @@
+.DS_Store
+__pycache__/
+catalog/.cache/
+ps5-react/.build/
+ps5-react/.deps/
+ps5-react/.venv/
+ps5-react/node_modules/
+ps5-react/dist/

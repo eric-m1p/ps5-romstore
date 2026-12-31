@@ -1,0 +1,9 @@
+{
+  "name": "ps5-romstore",
+  "private": true,
+  "scripts": {
+    "catalog:serve": "python3 -m http.server 8765 --bind 127.0.0.1 --directory catalog",
+    "preview": "cd ps5-react && CC=clang CXX=clang++ .venv/bin/python tools/cli.py preview --app-dir ../app",
+    "build:app": "cd ps5-react && .venv/bin/python tools/build_ps5.py --app-dir ../app --llvm /opt/homebrew/opt/llvm@18/bin"
+  }
+}

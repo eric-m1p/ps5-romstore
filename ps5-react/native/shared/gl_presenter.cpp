@@ -1,0 +1,520 @@
+// Copyright (C) 2026 half144 and PS5 React contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Additional attribution term: see LICENSE-ATTRIBUTION.
+#include "gl_presenter.hpp"
+#include "shader_layers.hpp"
+
+#ifdef __APPLE__
+#include <OpenGL/gl3.h>
+#elif defined(PROSPERO)
+#include <GL/glcorearb.h>
+#else
+#define GL_GLEXT_PROTOTYPES
+#include <SDL2/SDL_opengl.h>
+#endif
+
+#include <algorithm>
+#include <cstdio>
+
+namespace {
+const char* vertex_source = R"(#version 410 core
+out vec2 uv;
+void main() {
+  // Oversized triangle: one draw, no vertex buffer, no seam through the image.
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+  uv = vec2(p.x, 1.0 - p.y);
+}
+)";
+const char* fragment_source = R"(#version 410 core
+in vec2 uv;
+uniform sampler2D frame;
+out vec4 color;
+// The texture holds 0xAARRGGBB words uploaded as RGBA bytes; little-endian
+// storage puts them in B,G,R,A order.
+void main() { color = texture(frame, uv).bgra; }
+)";
+// A canvas texture (gpu_canvas.hpp) holds RGBA with its first row at the top.
+const char* canvas_fragment_source = R"(#version 410 core
+in vec2 uv;
+uniform sampler2D frame;
+out vec4 color;
+void main() { color = texture(frame, uv); }
+)";
+// One-to-one presentation reads framebuffer words straight from buffer textures, one horizontal slice
+// per draw: the PS5 allows 1048576 texels per buffer texture, less than half a 4K frame.
+const char* buffer_fragment_source = R"(#version 410 core
+uniform samplerBuffer rows;
+uniform ivec2 size;
+uniform int first;
+out vec4 color;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  color = texelFetch(rows, (size.y - 1 - p.y - first) * size.x + p.x).bgra;
+}
+)";
+
+// A render size smaller than the surface (2560 x 1440 on a 3840 x 2160 surface) reads the same slices
+// bilinearly, as GL_LINEAR would, between texel centres with clamped edges: one draw per slice, each keeping
+// the fragments whose upper tap row the slice owns (its buffer holds the next slice's first row as well).
+// The PS5 uploads a 2D texture slowly (a full 3840 x 2160 frame took 113 ms), the buffers do not.
+const char* scaled_fragment_source = R"(#version 410 core
+uniform samplerBuffer rows;
+uniform ivec2 size;
+uniform int first;
+uniform int count;
+uniform vec4 view;
+out vec4 color;
+vec4 texel(ivec2 p) { return texelFetch(rows, (p.y - first) * size.x + p.x).bgra; }
+void main() {
+  vec2 win = gl_FragCoord.xy - view.xy;
+  vec2 p = vec2(win.x, view.w - win.y) * vec2(size) / view.zw - 0.5, f = floor(p), t = p - f;
+  ivec2 a = clamp(ivec2(f), ivec2(0), size - 1), b = clamp(ivec2(f) + 1, ivec2(0), size - 1);
+  if (a.y < first || a.y >= first + count) discard;
+  vec4 top = mix(texel(a), texel(ivec2(b.x, a.y)), t.x), bottom = mix(texel(ivec2(a.x, b.y)), texel(b), t.x);
+  color = mix(top, bottom, t.y);
+}
+)";
+
+// A layer's quad, in framebuffer pixels (dst: x0 y0 x1 y1), over the image pixels src (x0 y0 x1 y1).
+const char* layer_vertex_source = R"(#version 410 core
+uniform vec4 dst;
+uniform vec4 src;
+uniform vec2 size;
+out vec2 at;
+void main() {
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+  vec2 p = mix(dst.xy, dst.zw, corner);
+  gl_Position = vec4(p.x / size.x * 2.0 - 1.0, 1.0 - p.y / size.y * 2.0, 0.0, 1.0);
+  at = mix(src.xy, src.zw, corner);
+}
+)";
+// Bilinear between texel centres with clamped edges, as GL_LINEAR: one draw per slice of the image,
+// each keeping the fragments whose upper tap row the slice owns.
+const char* layer_fragment_source = R"(#version 410 core
+in vec2 at;
+uniform samplerBuffer pixels;
+uniform ivec2 image;
+uniform int first;
+uniform int rows;
+uniform float alpha;
+out vec4 color;
+vec4 texel(ivec2 p) { return texelFetch(pixels, (p.y - first) * image.x + p.x).bgra; }
+void main() {
+  vec2 p = at - 0.5, f = floor(p), t = p - f;
+  ivec2 a = clamp(ivec2(f), ivec2(0), image - 1), b = clamp(ivec2(f) + 1, ivec2(0), image - 1);
+  if (a.y < first || a.y >= first + rows) discard;
+  vec4 top = mix(texel(a), texel(ivec2(b.x, a.y)), t.x), bottom = mix(texel(ivec2(a.x, b.y)), texel(b), t.x);
+  color = mix(top, bottom, t.y) * alpha;
+}
+)";
+
+GLuint compile(GLenum type, const char* source) {
+  GLuint shader = glCreateShader(type);
+  glShaderSource(shader, 1, &source, nullptr);
+  glCompileShader(shader);
+  GLint ok = 0;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+  if (!ok) {
+    char log[2048] = {};
+    glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+    std::fprintf(stderr, "Shader compilation failed: %s\n", log);
+    glDeleteShader(shader);
+    return 0;
+  }
+  return shader;
+}
+
+GLuint link(GLuint vertex, GLuint fragment) {
+  if (!vertex || !fragment) return 0;
+  GLuint program = glCreateProgram();
+  glAttachShader(program, vertex); glAttachShader(program, fragment);
+  glLinkProgram(program);
+  GLint linked = 0;
+  glGetProgramiv(program, GL_LINK_STATUS, &linked);
+  if (!linked) {
+    char log[2048] = {};
+    glGetProgramInfoLog(program, sizeof(log), nullptr, log);
+    std::fprintf(stderr, "Shader link failed: %s\n", log);
+    glDeleteProgram(program);
+    return 0;
+  }
+  return program;
+}
+
+} // namespace
+
+bool GlPresenter::init(int width, int height, bool canvas) {
+  if (width <= 0 || height <= 0 || program_) return false;
+  width_ = width; height_ = height;
+  synced_ = buffer_synced_ = false;
+  GLuint vertex = compile(GL_VERTEX_SHADER, vertex_source);
+  GLuint fragment = compile(GL_FRAGMENT_SHADER, fragment_source);
+  GLuint buffer_fragment = compile(GL_FRAGMENT_SHADER, buffer_fragment_source);
+  GLuint scaled_fragment = compile(GL_FRAGMENT_SHADER, scaled_fragment_source);
+  program_ = link(vertex, fragment);
+  GLuint canvas_fragment = canvas ? compile(GL_FRAGMENT_SHADER, canvas_fragment_source) : 0;
+  if (canvas) canvas_program_ = link(vertex, canvas_fragment);
+  buffer_program_ = link(vertex, buffer_fragment);
+  scaled_program_ = link(vertex, scaled_fragment);
+  GLuint layer_vertex = compile(GL_VERTEX_SHADER, layer_vertex_source);
+  GLuint layer_fragment = compile(GL_FRAGMENT_SHADER, layer_fragment_source);
+  layer_program_ = link(layer_vertex, layer_fragment);
+  for (GLuint shader : {vertex, fragment, canvas_fragment, buffer_fragment, scaled_fragment, layer_vertex, layer_fragment})
+    if (shader) glDeleteShader(shader);
+  if (!program_) {
+    release();
+    return false;
+  }
+  glGenVertexArrays(1, &vao_);
+  if (canvas) {
+    GLint texels = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &texels);
+    max_texels_ = texels;
+    return canvas_program_ && glGetError() == GL_NO_ERROR;
+  }
+  glGenTextures(1, &texture_);
+  glBindTexture(GL_TEXTURE_2D, texture_);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  if (glGetError() != GL_NO_ERROR) return false;
+  GLint max_texels = 0;
+  glGetIntegerv(GL_MAX_TEXTURE_BUFFER_SIZE, &max_texels);
+  max_texels_ = max_texels;
+  if (buffer_program_ && max_texels / width > 1) {
+    // Equal slices, each as tall as the limit allows less the next slice's first row, which it holds as
+    // well for the bilinear pair of a scaled present: 2 at 1080p, 4 at 1440p, 8 at 2160p.
+    const int slices = (height + max_texels / width - 2) / (max_texels / width - 1);
+    slice_rows_ = (height + slices - 1) / slices;
+    buffers_.resize(slices);
+    buffer_textures_.resize(slices);
+    glGenBuffers(slices, buffers_.data());
+    glGenTextures(slices, buffer_textures_.data());
+    for (int i = 0; i < slices; ++i) {
+      glBindBuffer(GL_TEXTURE_BUFFER, buffers_[i]);
+      glBufferData(GL_TEXTURE_BUFFER, static_cast<GLsizeiptr>(width) * (slice_rows_ + 1) * 4, nullptr, GL_DYNAMIC_DRAW);
+      glBindTexture(GL_TEXTURE_BUFFER, buffer_textures_[i]);
+      glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA8, buffers_[i]);
+    }
+    glBindBuffer(GL_TEXTURE_BUFFER, 0);
+    glBindTexture(GL_TEXTURE_BUFFER, 0);
+  }
+  // Without a buffer texture every size presents through the 2D texture.
+  if (glGetError() != GL_NO_ERROR) release_buffer();
+  return true;
+}
+
+bool GlPresenter::draw(const std::uint32_t* argb, int sw, int sh) {
+  if (!program_ || !argb || sw <= 0 || sh <= 0) return false;
+  synced_ = buffer_synced_ = false;
+  if (buffered(sw, sh)) {
+    upload_rows(argb, 0, height_);
+  } else {
+    glBindTexture(GL_TEXTURE_2D, texture_);
+    upload(argb, {0, 0, width_, height_});
+  }
+  return present(sw, sh);
+}
+
+bool GlPresenter::draw(const std::uint32_t* argb, std::span<const ERRect> damage, std::span<const DamageMove> moves,
+                       int sw, int sh) {
+  if (!program_ || !argb || sw <= 0 || sh <= 0) return false;
+  if (buffered(sw, sh)) {
+    synced_ = false;
+    if (!buffer_synced_) {
+      upload_rows(argb, 0, height_);
+      buffer_synced_ = true;
+    } else {
+      upload_changed_rows(argb, damage, moves);
+    }
+    return present(sw, sh);
+  }
+  buffer_synced_ = false;
+  glBindTexture(GL_TEXTURE_2D, texture_);
+  // A new surface size also covers fullscreen changes and lost drawables.
+  if (!synced_ || sw != surface_width_ || sh != surface_height_) {
+    upload(argb, {0, 0, width_, height_});
+    synced_ = true;
+    surface_width_ = sw; surface_height_ = sh;
+  } else {
+    for (const DamageMove& m : moves)
+      if (!move(m)) {
+        upload(argb, {0, 0, width_, height_});
+        return present(sw, sh);
+      }
+    glBindTexture(GL_TEXTURE_2D, texture_);
+    for (const ERRect& rect : damage) upload(argb, rect);
+  }
+  return present(sw, sh);
+}
+
+bool GlPresenter::draw_texture(unsigned int texture, int sw, int sh) {
+  if (!canvas_program_ || !texture || sw <= 0 || sh <= 0) return false;
+  canvas_texture_ = texture;
+  const bool ok = present(sw, sh);
+  canvas_texture_ = 0;
+  return ok;
+}
+
+bool GlPresenter::one_to_one(int sw, int sh) const { return !buffer_textures_.empty() && sw == width_ && sh == height_; }
+
+bool GlPresenter::buffered(int sw, int sh) const { return one_to_one(sw, sh) || (!buffer_textures_.empty() && scaled_program_); }
+
+// The buffer holds whole framebuffer rows, so a move needs no GPU copy: the rows it wrote are uploaded
+// like damage. Close row ranges go up as one call.
+void GlPresenter::upload_changed_rows(const std::uint32_t* argb, std::span<const ERRect> damage,
+                                      std::span<const DamageMove> moves) {
+  struct Rows { int y0, y1; };
+  Rows rows[ER_DAMAGE_RECTS_MAX + 8];
+  int count = 0;
+  for (const ERRect& r : damage) rows[count++] = {r.y, r.y + r.h};
+  for (const DamageMove& m : moves) rows[count++] = {m.src.y + m.dy, m.src.y + m.dy + m.src.h};
+  std::sort(rows, rows + count, [](const Rows& a, const Rows& b) { return a.y0 < b.y0; });
+  constexpr int gap = 16;
+  for (int i = 0; i < count;) {
+    int y0 = rows[i].y0, y1 = rows[i].y1;
+    for (++i; i < count && rows[i].y0 <= y1 + gap; ++i) y1 = std::max(y1, rows[i].y1);
+    upload_rows(argb, std::max(y0, 0), std::min(y1, height_));
+  }
+}
+
+void GlPresenter::upload_rows(const std::uint32_t* argb, int y0, int y1) {
+  const GLsizeiptr row = static_cast<GLsizeiptr>(width_) * 4;
+  for (int i = 0; i < int(buffers_.size()); ++i) {
+    // A slice's buffer also holds the next slice's first row.
+    const int first = i * slice_rows_, a = std::max(y0, first), b = std::min({y1, first + slice_rows_ + 1, height_});
+    if (b <= a) continue;
+    glBindBuffer(GL_TEXTURE_BUFFER, buffers_[i]);
+    glBufferSubData(GL_TEXTURE_BUFFER, (a - first) * row, (b - a) * row, argb + static_cast<std::size_t>(a) * width_);
+  }
+  glBindBuffer(GL_TEXTURE_BUFFER, 0);
+}
+
+void GlPresenter::upload(const std::uint32_t* argb, const ERRect& rect) {
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, width_);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, rect.x, rect.y, rect.w, rect.h, GL_RGBA, GL_UNSIGNED_BYTE,
+                  argb + static_cast<std::size_t>(rect.y) * width_ + rect.x);
+}
+
+// Texture rows are framebuffer rows, so framebuffer coordinates address both blits directly.
+bool GlPresenter::move(const DamageMove& m) {
+  if (!scratch_) {
+    glGenTextures(1, &scratch_);
+    glBindTexture(GL_TEXTURE_2D, scratch_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width_, height_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &read_fbo_);
+    glGenFramebuffers(1, &draw_fbo_);
+  }
+  const ERRect& r = m.src;
+  const auto blit = [&](unsigned int from, unsigned int to, int dx, int dy) {
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo_);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, from, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw_fbo_);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, to, 0);
+    glBlitFramebuffer(r.x, r.y, r.x + r.w, r.y + r.h, r.x + dx, r.y + dy, r.x + dx + r.w, r.y + dy + r.h,
+                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  };
+  blit(texture_, scratch_, 0, 0);
+  blit(scratch_, texture_, m.dx, m.dy);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  return glGetError() == GL_NO_ERROR;
+}
+
+const GlPresenter::LayerImage* GlPresenter::layer_image(const ERLayer& layer) {
+  for (LayerImage& image : layer_images_)
+    if (image.name == layer.image) {
+      image.drawn = presents_;
+      return &image;
+    }
+  // A slice holds its rows and the next one, within the texel limit per buffer texture.
+  const int rows = max_texels_ / std::max(layer.image_w, 1) - 1;
+  if (rows < 1 || !layer.pixels) return nullptr;
+  LayerImage image{layer.image, layer.image_w, layer.image_h, rows, {}, {}, presents_};
+  const int slices = (layer.image_h + rows - 1) / rows;
+  image.buffers.resize(slices);
+  image.textures.resize(slices);
+  glGenBuffers(slices, image.buffers.data());
+  glGenTextures(slices, image.textures.data());
+  for (int i = 0; i < slices; ++i) {
+    const int first = i * rows, count = std::min(rows + 1, layer.image_h - first);
+    glBindBuffer(GL_TEXTURE_BUFFER, image.buffers[i]);
+    glBufferData(GL_TEXTURE_BUFFER, static_cast<GLsizeiptr>(layer.image_w) * count * 4,
+                 layer.pixels + static_cast<std::size_t>(first) * layer.image_w, GL_STATIC_DRAW);
+    glBindTexture(GL_TEXTURE_BUFFER, image.textures[i]);
+    glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA8, image.buffers[i]);
+  }
+  glBindBuffer(GL_TEXTURE_BUFFER, 0);
+  layer_images_.push_back(std::move(image));
+  return &layer_images_.back();
+}
+
+// Frees the least recently drawn images until at most `keep` that this present did not draw remain.
+void GlPresenter::free_layer_images(std::size_t keep) {
+  std::sort(layer_images_.begin(), layer_images_.end(),
+            [](const LayerImage& a, const LayerImage& b) { return a.drawn > b.drawn; });
+  std::size_t idle = 0;
+  std::erase_if(layer_images_, [&](LayerImage& image) {
+    if (image.drawn == presents_ || ++idle <= keep) return false;
+    glDeleteTextures(int(image.textures.size()), image.textures.data());
+    glDeleteBuffers(int(image.buffers.size()), image.buffers.data());
+    return true;
+  });
+}
+
+// Draws the layers into the viewport (x, y, w, h), which shows the whole framebuffer, then leaves
+// premultiplied blending on for the framebuffer drawn over them. Textures no layer used are freed.
+// Shader layers, when active, were already drawn underneath and are kept.
+void GlPresenter::draw_layers(int x, int y, int w, int h) {
+  if (!shader_layers::active()) { glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); }
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glUseProgram(layer_program_);
+  glUniform1i(glGetUniformLocation(layer_program_, "pixels"), 0);
+  glUniform2f(glGetUniformLocation(layer_program_, "size"), float(width_), float(height_));
+  const GLint dst = glGetUniformLocation(layer_program_, "dst"), src = glGetUniformLocation(layer_program_, "src"),
+              alpha = glGetUniformLocation(layer_program_, "alpha"), size = glGetUniformLocation(layer_program_, "image"),
+              first = glGetUniformLocation(layer_program_, "first"), rows = glGetUniformLocation(layer_program_, "rows");
+  const float sx = float(w) / width_, sy = float(h) / height_;
+  glEnable(GL_SCISSOR_TEST);
+  for (const ERLayer& layer : layers_) {
+    if (layer.clip.w <= 0 || layer.clip.h <= 0 || layer.alpha == 0 || !layer.pixels) continue;
+    // GL counts scissor rows from the bottom of the window.
+    const int x0 = x + int(layer.clip.x * sx + 0.5f), x1 = x + int((layer.clip.x + layer.clip.w) * sx + 0.5f);
+    const int y0 = y + h - int((layer.clip.y + layer.clip.h) * sy + 0.5f), y1 = y + h - int(layer.clip.y * sy + 0.5f);
+    const LayerImage* image = layer_image(layer);
+    if (!image) continue;
+    glScissor(x0, y0, x1 - x0, y1 - y0);
+    glUniform4f(dst, float(layer.dst.x), float(layer.dst.y), float(layer.dst.x + layer.dst.w),
+                float(layer.dst.y + layer.dst.h));
+    glUniform4f(src, float(layer.src_x), float(layer.src_y), float(layer.src_x + layer.src_w),
+                float(layer.src_y + layer.src_h));
+    glUniform2i(size, image->width, image->height);
+    glUniform1i(rows, image->rows);
+    glUniform1f(alpha, layer.alpha / 255.0f);
+    for (int i = 0; i < int(image->textures.size()); ++i) {
+      glBindTexture(GL_TEXTURE_BUFFER, image->textures[i]);
+      glUniform1i(first, i * image->rows);
+      glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+  }
+  glDisable(GL_SCISSOR_TEST);
+  glBindTexture(GL_TEXTURE_BUFFER, 0);
+  free_layer_images(kKeptLayerImages);
+}
+
+bool GlPresenter::present(int sw, int sh) {
+  glBindFramebuffer(GL_FRAMEBUFFER, output_);
+  glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_FRAMEBUFFER_SRGB);
+  const float scale = one_to_one(sw, sh) ? 1.0f : std::min(float(sw) / width_, float(sh) / height_);
+  const int vw = int(width_ * scale), vh = int(height_ * scale);
+  // Shader layers go under the framebuffer, which then blends over them with its premultiplied alpha:
+  // opaque UI covers them, a cutout shows them (docs/SHADERS.md).
+  if (shader_layers::active()) {
+    glViewport(0, 0, sw, sh);
+    glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+    shader_layers::render({sh, float((sw - vw) / 2), float((sh - vh) / 2), scale});
+  }
+  glBindVertexArray(vao_);
+  glActiveTexture(GL_TEXTURE0);
+  ++presents_;
+  const bool layered = !layers_.empty() && layers_supported();
+  if (one_to_one(sw, sh)) {
+    glViewport(0, 0, sw, sh);
+    if (layered) draw_layers(0, 0, sw, sh);
+    glUseProgram(buffer_program_);
+    glUniform1i(glGetUniformLocation(buffer_program_, "rows"), 0);
+    glUniform2i(glGetUniformLocation(buffer_program_, "size"), width_, height_);
+    const GLint first = glGetUniformLocation(buffer_program_, "first");
+    // The scissor keeps each slice's draw to its own rows; GL counts them from the bottom.
+    glEnable(GL_SCISSOR_TEST);
+    for (int i = 0; i < int(buffer_textures_.size()); ++i) {
+      const int y0 = i * slice_rows_, y1 = std::min(y0 + slice_rows_, height_);
+      glScissor(0, height_ - y1, width_, y1 - y0);
+      glBindTexture(GL_TEXTURE_BUFFER, buffer_textures_[i]);
+      glUniform1i(first, y0);
+      glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glBindTexture(GL_TEXTURE_BUFFER, 0);
+    return glGetError() == GL_NO_ERROR;
+  }
+  if (!shader_layers::active()) {
+    glViewport(0, 0, sw, sh);
+    glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+  }
+  glViewport((sw-vw)/2, (sh-vh)/2, vw, vh);
+  if (layered) draw_layers((sw - vw) / 2, (sh - vh) / 2, vw, vh);
+  if (buffered(sw, sh)) {
+    const int vx = (sw - vw) / 2, vy = (sh - vh) / 2;
+    glBindVertexArray(vao_);
+    glUseProgram(scaled_program_);
+    glUniform1i(glGetUniformLocation(scaled_program_, "rows"), 0);
+    glUniform2i(glGetUniformLocation(scaled_program_, "size"), width_, height_);
+    glUniform4f(glGetUniformLocation(scaled_program_, "view"), float(vx), float(vy), float(vw), float(vh));
+    const GLint first = glGetUniformLocation(scaled_program_, "first"), count = glGetUniformLocation(scaled_program_, "count");
+    // Each slice's draw is cut to the window rows its framebuffer rows reach, one row of margin each way;
+    // the shader keeps exactly the fragments it owns.
+    glEnable(GL_SCISSOR_TEST);
+    for (int i = 0; i < int(buffer_textures_.size()); ++i) {
+      const int r0 = i * slice_rows_, r1 = std::min(r0 + slice_rows_, height_);
+      const int top = vy + vh - int(double(r0 - 1) * vh / height_), bottom = vy + vh - int(double(r1 + 1) * vh / height_ + 1);
+      glScissor(vx, std::max(bottom, vy), vw, std::min(top, vy + vh) - std::max(bottom, vy));
+      glBindTexture(GL_TEXTURE_BUFFER, buffer_textures_[i]);
+      glUniform1i(first, r0);
+      glUniform1i(count, r1 - r0);
+      glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glBindTexture(GL_TEXTURE_BUFFER, 0);
+    return glGetError() == GL_NO_ERROR;
+  }
+  glBindVertexArray(vao_);
+  const GLuint last = canvas_texture_ ? canvas_program_ : program_;
+  glBindTexture(GL_TEXTURE_2D, canvas_texture_ ? canvas_texture_ : texture_);
+  glUseProgram(last);
+  glUniform1i(glGetUniformLocation(last, "frame"), 0);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  glDisable(GL_BLEND);
+  return glGetError() == GL_NO_ERROR;
+}
+
+void GlPresenter::release_buffer() {
+  if (!buffer_textures_.empty()) glDeleteTextures(int(buffer_textures_.size()), buffer_textures_.data());
+  if (!buffers_.empty()) glDeleteBuffers(int(buffers_.size()), buffers_.data());
+  buffer_textures_.clear(); buffers_.clear();
+  buffer_synced_ = false;
+}
+
+void GlPresenter::release() {
+  shader_layers::release_gl();
+  release_buffer();
+  for (const LayerImage& image : layer_images_) {
+    glDeleteTextures(int(image.textures.size()), image.textures.data());
+    glDeleteBuffers(int(image.buffers.size()), image.buffers.data());
+  }
+  layer_images_.clear();
+  layers_ = {};
+  if (layer_program_) glDeleteProgram(layer_program_);
+  layer_program_ = 0;
+  if (buffer_program_) glDeleteProgram(buffer_program_);
+  buffer_program_ = 0;
+  if (canvas_program_) glDeleteProgram(canvas_program_);
+  canvas_program_ = 0;
+  if (scaled_program_) glDeleteProgram(scaled_program_);
+  scaled_program_ = 0;
+  if (texture_) glDeleteTextures(1, &texture_);
+  if (scratch_) glDeleteTextures(1, &scratch_);
+  if (read_fbo_) glDeleteFramebuffers(1, &read_fbo_);
+  if (draw_fbo_) glDeleteFramebuffers(1, &draw_fbo_);
+  if (vao_) glDeleteVertexArrays(1, &vao_);
+  if (program_) glDeleteProgram(program_);
+  texture_ = vao_ = program_ = scratch_ = read_fbo_ = draw_fbo_ = 0;
+  synced_ = false;
+}

@@ -1,0 +1,303 @@
+Embedded React: hand whole primitives to a backend that rasterizes on a GPU.
+
+Modified from Embedded React (Apache-2.0, Copyright 2026 Cory Lamming) at the
+revision pinned in dependencies.lock.json, after the patches listed before this
+one there. Changed files: engine/include/native_renderer.h,
+engine/core/renderer_internal.h, engine/core/native_renderer.c,
+engine/rendering/rrect.c, engine/rendering/gradient.c,
+engine/rendering/image_scaler.c, engine/text/text_renderer.c,
+engine/scene/compositor.c.
+Not proposed upstream: PS5 React maintains this change here.
+
+A backend may set `canvas`: rounded shapes, glyphs, images, gradients and
+opacity groups then reach it as commands instead of pixel spans. Everything
+else, and every backend without one, draws as before.
+
+diff --git a/engine/core/native_renderer.c b/engine/core/native_renderer.c
+index 761a267b..3952f82e 100644
+--- a/engine/core/native_renderer.c
++++ b/engine/core/native_renderer.c
+@@ -354,6 +354,25 @@ const EmbeddedRenderBackend* er_backend(void)
+     return g_backend;
+ }
+ 
++const EmbeddedRenderCanvas* er_canvas(void)
++{
++    const NRCtx* const ctx = rc();
++    return g_backend && g_backend->canvas && !ctx->scratch_buf && ctx->band_h == 0 && ctx->draw_alpha == 255U
++               ? g_backend->canvas
++               : NULL;
++}
++
++bool er_canvas_visible(int x, int y, int w, int h, int visible[4])
++{
++    if (w <= 0 || h <= 0 || !apply_clip(rc(), &x, &y, &w, &h))
++        return false;
++    visible[0] = x;
++    visible[1] = y;
++    visible[2] = w;
++    visible[3] = h;
++    return true;
++}
++
+ void er_scratch_begin(uint32_t* buf, int w, int h, int ox, int oy)
+ {
+     NRCtx* const ctx = rc();
+diff --git a/engine/core/renderer_internal.h b/engine/core/renderer_internal.h
+index 6b6e3421..6ab76fe9 100644
+--- a/engine/core/renderer_internal.h
++++ b/engine/core/renderer_internal.h
+@@ -190,6 +190,17 @@ uint32_t er_parallel_frames(void);
+  */
+ const EmbeddedRenderBackend* er_backend(void);
+ 
++/**
++ * @brief The backend's canvas, when a draw of the calling worker would reach the framebuffer or a canvas group.
++ *
++ * NULL without one, inside an offscreen CPU capture (a transform's source), and under an inherited draw alpha.
++ */
++const EmbeddedRenderCanvas* er_canvas(void);
++
++/** @brief Intersects a box with the active clip into visible[4] (x, y, w, h); false when nothing is left. */
++bool er_canvas_visible(int x, int y, int w, int h, int visible[4]);
++
++
+ /**
+  * @brief Pushes a new clip rectangle, intersected with any currently active clip.
+  *
+diff --git a/engine/include/native_renderer.h b/engine/include/native_renderer.h
+index 2b376fd2..6ba2167d 100644
+--- a/engine/include/native_renderer.h
++++ b/engine/include/native_renderer.h
+@@ -39,6 +39,60 @@ extern "C"
+         ER_IMG_RGB565 = 1,   /**< 16-bit RGB565, 2 bytes per pixel; inherently fully opaque. */
+     } ERImageFormat;
+ 
++    /** @brief A rectangle's rounded silhouette: the box and its clamped corner radii (all 0 = square). */
++    typedef struct
++    {
++        int x, y, w, h;
++        int tl, tr, br, bl;
++    } ERCanvasShape;
++
++    /** @brief An image draw: a source crop of a registered image stretched over a destination rect. */
++    typedef struct
++    {
++        const char* name;    /**< Registry name; the host never reuses one for other pixels. */
++        const void* pixels;  /**< Pixels in `format` layout, valid during the call. */
++        ERImageFormat format;
++        int image_w, image_h;
++        int src_x, src_y, src_w, src_h;
++        int dst_x, dst_y, dst_w, dst_h;
++        ERCanvasShape mask; /**< Clips the draw when any radius is set. */
++        bool opaque;        /**< Every source pixel is opaque. */
++        uint32_t tint;      /**< 0 = none; else its RGB replaces the image's, under the image's alpha. */
++    } ERCanvasImage;
++
++    /** @brief A gradient draw: ramp entry = c0 + column * cx + row * cy, or by distance from a centre. */
++    typedef struct
++    {
++        const uint64_t* ramp; /**< Premultiplied a, r, g, b as 8.8 fixed point, a in the top 16 bits. */
++        int count;
++        bool radial;
++        float c0, cx, cy;          /**< Linear: ramp index at the box's corner and per column and row. */
++        float center_x, center_y, scale; /**< Radial: centre in box pixels, ramp entries per pixel. */
++        ERCanvasShape shape;
++    } ERCanvasGradient;
++
++    /**
++     * @brief Optional whole-primitive drawing, for a backend whose pixels a GPU writes.
++     *
++     * With only the span callbacks every primitive arrives as pixels the engine already computed. A backend
++     * with a canvas takes these primitives as they are and rasterizes them itself; `visible` is the part
++     * inside the active clip, never empty. A callback returning false leaves that draw to the span callbacks,
++     * and so does everything without a callback here (vectors, shadows, border bands, transformed content).
++     * The commands and the span callbacks are one ordered stream. Commits render on one thread.
++     */
++    typedef struct
++    {
++        bool (*shape)(uint32_t argb, const ERCanvasShape* shape, const int visible[4], void* ctx);
++        /** @brief Coverage glyph, `bpp` (2, 4 or 8) bits a pixel, rows padded to bytes; static storage. */
++        bool (*glyph)(const uint8_t* bits, int bpp, int w, int h, int x, int y, uint32_t argb, const int visible[4],
++                      void* ctx);
++        bool (*image)(const ERCanvasImage* image, const int visible[4], void* ctx);
++        bool (*gradient)(const ERCanvasGradient* gradient, const int visible[4], void* ctx);
++        /** @brief Starts an opacity group: draws until group_end go to a cleared buffer of its own. */
++        bool (*group_begin)(const int visible[4], void* ctx);
++        void (*group_end)(uint8_t alpha, void* ctx);
++    } EmbeddedRenderCanvas;
++
+     /**
+      * @brief Platform-supplied rendering callbacks.
+      *
+@@ -131,6 +185,9 @@ extern "C"
+ 
+         /** @brief Set a framebuffer rect to 0x00000000. */
+         void (*clear_rect)(int x, int y, int w, int h, void* ctx);
++
++        /** @brief Whole-primitive drawing, or NULL: every primitive then comes as spans. */
++        const EmbeddedRenderCanvas* canvas;
+     } EmbeddedRenderBackend;
+ 
+     /**
+diff --git a/engine/rendering/gradient.c b/engine/rendering/gradient.c
+index e368f482..20dce74b 100644
+--- a/engine/rendering/gradient.c
++++ b/engine/rendering/gradient.c
+@@ -504,6 +504,16 @@ static void render_linear(const ERViewProps* vp, int x, int y, int w, int h)
+     const float to_idx = (span > 1e-6f) ? (float)(n - 1) / span : 0.0f;
+     const int32_t step = (int32_t)lrintf(ddx * to_idx * 65536.0f);
+ 
++    const EmbeddedRenderCanvas* const canvas = er_canvas();
++    if (canvas && canvas->gradient)
++    {
++        int visible[4];
++        const ERCanvasGradient draw = {lut, n, false, -min_p * to_idx, (float)step / 65536.0f, ddy * to_idx, 0.0f, 0.0f,
++                                       0.0f, {x, y, w, h, mask.r_tl, mask.r_tr, mask.r_br, mask.r_bl}};
++        if (!er_canvas_visible(x, y, w, h, visible) || canvas->gradient(&draw, visible, er_backend()->ctx))
++            return;
++    }
++
+     uint32_t* buf = grow();
+     for (GradWindow win = vis; win.c0 < vis.c1; win.c0 = win.c1)
+     {
+@@ -565,6 +575,16 @@ static void render_radial(const ERViewProps* vp, int x, int y, int w, int h)
+     const uint64_t* lut = s_grad_lut_pool[er_render_worker_id()];
+     const float to_idx = (r > 1e-6f) ? (float)(n - 1) / r : 0.0f;
+ 
++    const EmbeddedRenderCanvas* const canvas = er_canvas();
++    if (canvas && canvas->gradient)
++    {
++        int visible[4];
++        const ERCanvasGradient draw = {lut, n, true, 0.0f, 0.0f, 0.0f, cx, cy, to_idx,
++                                       {x, y, w, h, mask.r_tl, mask.r_tr, mask.r_br, mask.r_bl}};
++        if (!er_canvas_visible(x, y, w, h, visible) || canvas->gradient(&draw, visible, er_backend()->ctx))
++            return;
++    }
++
+     uint32_t* buf = grow();
+     for (GradWindow win = vis; win.c0 < vis.c1; win.c0 = win.c1)
+     {
+diff --git a/engine/rendering/image_scaler.c b/engine/rendering/image_scaler.c
+index d5e28c95..7919dd09 100644
+--- a/engine/rendering/image_scaler.c
++++ b/engine/rendering/image_scaler.c
+@@ -340,6 +340,22 @@ static void render_region(const ImageEntry* img,
+     if (dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0)
+         return;
+ 
++    const EmbeddedRenderCanvas* const canvas = er_canvas();
++    if (canvas && canvas->image)
++    {
++        int visible[4];
++        if (!er_canvas_visible(dst_x, dst_y, dst_w, dst_h, visible))
++            return;
++        const ImageMask* const mask = s_mask[er_render_worker_id()];
++        ERCanvasImage draw = {img->name, img->buf, (ERImageFormat)img->format, img->w, img->h, src_x, src_y, src_w,
++                              src_h, dst_x, dst_y, dst_w, dst_h, {0, 0, 0, 0, 0, 0, 0, 0}, img->opaque,
++                              has_tint ? 0xFF000000u | ((uint32_t)tr << 16) | ((uint32_t)tg << 8) | tb : 0u};
++        if (mask)
++            draw.mask = (ERCanvasShape){mask->x, mask->y, mask->w, mask->h, mask->r_tl, mask->r_tr, mask->r_br, mask->r_bl};
++        if (canvas->image(&draw, visible, er_backend()->ctx))
++            return;
++    }
++
+     /* Fast path: source and destination regions are the same size and no tint is needed. */
+     if (!has_tint && src_w == dst_w && src_h == dst_h)
+     {
+diff --git a/engine/rendering/rrect.c b/engine/rendering/rrect.c
+index 84eda70e..be15576b 100644
+--- a/engine/rendering/rrect.c
++++ b/engine/rendering/rrect.c
+@@ -84,6 +84,15 @@ void er_rrect_fill(uint32_t argb, int x, int y, int w, int h, int radius)
+         return;
+     }
+ 
++    const EmbeddedRenderCanvas* const canvas = er_canvas();
++    if (canvas && canvas->shape)
++    {
++        int visible[4];
++        const ERCanvasShape shape = {x, y, w, h, r, r, r, r};
++        if (!er_canvas_visible(x, y, w, h, visible) || canvas->shape(argb, &shape, visible, er_backend()->ctx))
++            return;
++    }
++
+     /* Middle strip — full width, no corner rounding. */
+     int mid_h = h - 2 * r;
+     if (mid_h > 0)
+@@ -317,6 +326,15 @@ void er_rrect_fill_corners(uint32_t argb, int x, int y, int w, int h, int r_tl,
+ 
+     er_rrect_clamp_radii(w, h, &r_tl, &r_tr, &r_br, &r_bl);
+ 
++    const EmbeddedRenderCanvas* const canvas = er_canvas();
++    if (canvas && canvas->shape)
++    {
++        int visible[4];
++        const ERCanvasShape shape = {x, y, w, h, r_tl, r_tr, r_br, r_bl};
++        if (!er_canvas_visible(x, y, w, h, visible) || canvas->shape(argb, &shape, visible, er_backend()->ctx))
++            return;
++    }
++
+     for (int row = 0; row < h; row++)
+     {
+         ERRRectRow rr;
+diff --git a/engine/scene/compositor.c b/engine/scene/compositor.c
+index 7ab56e16..e2ea4f0d 100644
+--- a/engine/scene/compositor.c
++++ b/engine/scene/compositor.c
+@@ -2077,6 +2077,8 @@ composite_from_cache(ERNode* n, uint8_t alpha, int px, int py, int w, int h, int
+ #if ER_FADE_CACHE_ENABLED
+     if (cc()->tile_active || !er_scratch_idle() || er_get_draw_alpha() != 255U)
+         return false;
++    if (er_canvas() && er_canvas()->group_begin)
++        return false; /* the canvas composites the group: re-issuing its commands costs less than this copy */
+     if (w <= 0 || h <= 0 || w > ERUI_FADE_CACHE_W || h > ERUI_FADE_CACHE_H)
+         return false;
+ 
+@@ -2282,6 +2284,20 @@ composite_with_opacity(ERNode* n, uint8_t alpha, int px, int py, int w, int h, i
+     if (rw <= 0 || rh <= 0)
+         return false;
+ 
++    const EmbeddedRenderCanvas* const canvas = er_canvas();
++    if (canvas && canvas->group_begin)
++    {
++        const int visible[4] = {rx, ry, rw, rh};
++        if (canvas->group_begin(visible, er_backend()->ctx))
++        {
++            er_push_clip_rect(rx, ry, rw, rh);
++            render_node_content(n, true, false, px, py, w, h, translate_x, translate_y);
++            er_pop_clip_rect();
++            canvas->group_end(alpha, er_backend()->ctx);
++            return true;
++        }
++    }
++
+     const int sw = er_scratch_strip_w();
+     const int sh = er_scratch_strip_h();
+ 
+diff --git a/engine/text/text_renderer.c b/engine/text/text_renderer.c
+index 3e6f31ce..755b1f2e 100644
+--- a/engine/text/text_renderer.c
++++ b/engine/text/text_renderer.c
+@@ -281,6 +281,21 @@ static void draw_glyph_aa(const GlyphInfo* g,
+ 
+     const int row_stride = (bpp == 8) ? (int)g->width : (bpp == 4) ? ((int)g->width + 1) / 2 : ((int)g->width + 3) / 4;
+ 
++    const EmbeddedRenderCanvas* const canvas = er_canvas();
++    if (canvas && canvas->glyph)
++    {
++        int visible[4];
++        const int x0 = base_origin_x > clip_x1 ? base_origin_x : clip_x1;
++        const int y0 = origin_y > clip_y1 ? origin_y : clip_y1;
++        const int x1 = base_origin_x + (int)g->width < clip_x2 ? base_origin_x + (int)g->width : clip_x2;
++        const int y1 = origin_y + (int)g->height < clip_y2 ? origin_y + (int)g->height : clip_y2;
++        if (!italic
++            && (!er_canvas_visible(x0, y0, x1 - x0, y1 - y0, visible)
++                || canvas->glyph(bmp, bpp, g->width, g->height, base_origin_x, origin_y, color, visible,
++                                 er_backend()->ctx)))
++            return;
++    }
++
+     /* Scratch buffers: cov_buf holds unpacked source coverage; out_cov holds the
+      * (optionally blended) coverage that feeds the final premultiplied row; row_buf
+      * is the premultiplied ARGB output passed to er_blit_copy.  All sized for the

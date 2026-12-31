@@ -1,0 +1,417 @@
+{
+ "schema": 2,
+ "platforms": [
+  {
+   "id": "nes",
+   "name": "Nintendo Entertainment System",
+   "short": "NES",
+   "system": "Nintendo_-_Nintendo_Entertainment_System",
+   "file": "nes.json",
+   "count": 5204,
+   "bytes": 816772958,
+   "covered": 3518,
+   "source": {
+    "id": "No-Intro_NES",
+    "title": "No-Intro - Nintendo Entertainment System",
+    "url": "https://archive.org/details/No-Intro_NES"
+   }
+  },
+  {
+   "id": "snes",
+   "name": "Super Nintendo",
+   "short": "SNES",
+   "system": "Nintendo_-_Super_Nintendo_Entertainment_System",
+   "file": "snes.json",
+   "count": 3996,
+   "bytes": 3714051068,
+   "covered": 3751,
+   "source": {
+    "id": "No-Intro_Super_Nintendo_SNES",
+    "title": "No-Intro - Super Nintendo Entertainment System",
+    "url": "https://archive.org/details/No-Intro_Super_Nintendo_SNES"
+   }
+  },
+  {
+   "id": "genesis",
+   "name": "SEGA Genesis / Mega Drive",
+   "short": "Genesis",
+   "system": "Sega_-_Mega_Drive_-_Genesis",
+   "file": "genesis.json",
+   "count": 2774,
+   "bytes": 1768259517,
+   "covered": 2465,
+   "source": {
+    "id": "nointro.md",
+    "title": "[No-Intro] Sega - Mega Drive - Genesis (20250405-225446)",
+    "url": "https://archive.org/details/nointro.md"
+   }
+  },
+  {
+   "id": "gb",
+   "name": "Game Boy",
+   "short": "GB",
+   "system": "Nintendo_-_Game_Boy",
+   "file": "gb.json",
+   "count": 1896,
+   "bytes": 198245116,
+   "covered": 1714,
+   "source": {
+    "id": "No-Intro_GB",
+    "title": "No-Intro - Nintendo Game Boy",
+    "url": "https://archive.org/details/No-Intro_GB"
+   }
+  },
+  {
+   "id": "gba",
+   "name": "Game Boy Advance",
+   "short": "GBA",
+   "system": "Nintendo_-_Game_Boy_Advance",
+   "file": "gba.json",
+   "count": 3381,
+   "bytes": 11686352446,
+   "covered": 3193,
+   "source": {
+    "id": "No-Intro_GBA",
+    "title": "No-Intro - Nintendo Game Boy Advance",
+    "url": "https://archive.org/details/No-Intro_GBA"
+   }
+  }
+ ],
+ "generated": "2026-12-31T00:43:04Z",
+ "total": {
+  "games": 17251,
+  "bytes": 18183681105
+ },
+ "featured": [
+  [
+   "nes",
+   "Super Mario Bros. 3",
+   "Super Mario Bros. 3 (USA).zip",
+   226318,
+   "e112414156b0f4b7bd87d2f5b54e8785",
+   "USA",
+   "Super Mario Bros. 3 (USA)",
+   "Nintendo_-_Nintendo_Entertainment_System",
+   "No-Intro_NES"
+  ],
+  [
+   "nes",
+   "The Legend of Zelda",
+   "Legend of Zelda, The (USA).zip",
+   65520,
+   "11b6815a7a82f5ac591692ce1f6027cd",
+   "USA",
+   "Legend of Zelda, The (USA)",
+   "Nintendo_-_Nintendo_Entertainment_System",
+   "No-Intro_NES"
+  ],
+  [
+   "nes",
+   "Metroid",
+   "Metroid (USA).zip",
+   59900,
+   "d94741433bf2c4149f4d9faf9b090e35",
+   "USA",
+   "Metroid (USA)",
+   "Nintendo_-_Nintendo_Entertainment_System",
+   "No-Intro_NES"
+  ],
+  [
+   "nes",
+   "Contra",
+   "Contra (USA).zip",
+   89689,
+   "1fbe191d53d24fc46cda0abd261acf63",
+   "USA",
+   "Contra (USA)",
+   "Nintendo_-_Nintendo_Entertainment_System",
+   "No-Intro_NES"
+  ],
+  [
+   "nes",
+   "Mega Man 2",
+   "Mega Man 2 (USA).zip",
+   135156,
+   "83b1c34efdbb5925d5eaa08056b1cc29",
+   "USA",
+   "Mega Man 2 (USA)",
+   "Nintendo_-_Nintendo_Entertainment_System",
+   "No-Intro_NES"
+  ],
+  [
+   "nes",
+   "Castlevania III - Dracula's Curse",
+   "Castlevania III - Dracula's Curse (USA).zip",
+   245957,
+   "da806b2291de5e719b3cd4fd1fbaabba",
+   "USA",
+   "Castlevania III - Dracula's Curse (USA)",
+   "Nintendo_-_Nintendo_Entertainment_System",
+   "No-Intro_NES"
+  ],
+  [
+   "snes",
+   "Super Mario World",
+   "Super Mario World (USA).zip",
+   345695,
+   "ca1953e1c380dcafe858cf610bcf6e7c",
+   "USA",
+   "Super Mario World (USA)",
+   "Nintendo_-_Super_Nintendo_Entertainment_System",
+   "No-Intro_Super_Nintendo_SNES"
+  ],
+  [
+   "snes",
+   "Super Metroid",
+   "Super Metroid (USA, Europe) (En,Ja) (Virtual Console, Classic Mini, Switch Online).zip",
+   1569912,
+   "501cd0a5f6f8182b1fc2ea498a397fdd",
+   "USA, Europe",
+   "Super Metroid (Japan, USA) (En,Ja)",
+   "Nintendo_-_Super_Nintendo_Entertainment_System",
+   "No-Intro_Super_Nintendo_SNES"
+  ],
+  [
+   "snes",
+   "Chrono Trigger",
+   "Chrono Trigger (USA).zip",
+   3074628,
+   "b3da2459d57a4927597df01b7093322e",
+   "USA",
+   "Chrono Trigger (USA)",
+   "Nintendo_-_Super_Nintendo_Entertainment_System",
+   "No-Intro_Super_Nintendo_SNES"
+  ],
+  [
+   "snes",
+   "Final Fantasy III",
+   "Final Fantasy III (USA).zip",
+   2243246,
+   "8a59ffa4c20278aeb833b7b2e4701cf5",
+   "USA",
+   "Final Fantasy III (USA)",
+   "Nintendo_-_Super_Nintendo_Entertainment_System",
+   "No-Intro_Super_Nintendo_SNES"
+  ],
+  [
+   "snes",
+   "Super Castlevania IV",
+   "Super Castlevania IV (USA).zip",
+   845215,
+   "62d2671ad8fe6de15bfea7b707bf7fa5",
+   "USA",
+   "Super Castlevania IV (USA)",
+   "Nintendo_-_Super_Nintendo_Entertainment_System",
+   "No-Intro_Super_Nintendo_SNES"
+  ],
+  [
+   "snes",
+   "Mega Man X",
+   "Mega Man X (USA).zip",
+   938210,
+   "d44f102c48891c9dd283ea589d73dd5e",
+   "USA",
+   "Mega Man X (USA)",
+   "Nintendo_-_Super_Nintendo_Entertainment_System",
+   "No-Intro_Super_Nintendo_SNES"
+  ],
+  [
+   "genesis",
+   "Sonic The Hedgehog 3",
+   "Sonic The Hedgehog 3 (USA).7z",
+   1126027,
+   "61312796f63792a2e26adc2f30b3e002",
+   "USA",
+   "Sonic The Hedgehog 3 (USA)",
+   "Sega_-_Mega_Drive_-_Genesis",
+   "nointro.md"
+  ],
+  [
+   "genesis",
+   "Streets of Rage 2",
+   "Streets of Rage 2 (USA).7z",
+   877787,
+   "dd63407c37c734bf67d022b1117bb1d6",
+   "USA",
+   "Streets of Rage 2 (USA)",
+   "Sega_-_Mega_Drive_-_Genesis",
+   "nointro.md"
+  ],
+  [
+   "genesis",
+   "Gunstar Heroes",
+   "Gunstar Heroes (USA).7z",
+   596175,
+   "9c581a5d3dbf61d52cedbdfb9be39990",
+   "USA",
+   "Gunstar Heroes (USA)",
+   "Sega_-_Mega_Drive_-_Genesis",
+   "nointro.md"
+  ],
+  [
+   "genesis",
+   "Phantasy Star IV",
+   "Phantasy Star IV (USA).7z",
+   2225234,
+   "90eff8a1bca354ec718fbeb39498047e",
+   "USA",
+   "Phantasy Star IV (USA)",
+   "Sega_-_Mega_Drive_-_Genesis",
+   "nointro.md"
+  ],
+  [
+   "genesis",
+   "Shining Force",
+   "Shining Force (USA).7z",
+   1122927,
+   "7ab505a42eace61835bb80ff9bbd115c",
+   "USA",
+   "Shining Force (USA)",
+   "Sega_-_Mega_Drive_-_Genesis",
+   "nointro.md"
+  ],
+  [
+   "genesis",
+   "Golden Axe",
+   "Golden Axe (USA) (Rev B) (Sega Smash Pack).7z",
+   309529,
+   "5fd7594a3c66256c5a432fe78a1885d8",
+   "USA",
+   "Golden Axe (World) (Rev B) (Sega Smash Pack)",
+   "Sega_-_Mega_Drive_-_Genesis",
+   "nointro.md"
+  ],
+  [
+   "gb",
+   "Tetris 2",
+   "Tetris 2 (USA).7z",
+   48751,
+   "4cc4c397d2963f1ea99ea40da480f52d",
+   "USA",
+   "Tetris 2 (USA)",
+   "Nintendo_-_Game_Boy",
+   "No-Intro_GB"
+  ],
+  [
+   "gb",
+   "Super Mario Land 2 - 6 Golden Coins",
+   "Super Mario Land 2 - 6 Golden Coins (USA, Europe).7z",
+   255159,
+   "d518debc7e61f2a8fff694cc5d19c4ac",
+   "USA, Europe",
+   "Super Mario Land 2 - 6 Golden Coins (USA, Europe)",
+   "Nintendo_-_Game_Boy",
+   "No-Intro_GB"
+  ],
+  [
+   "gb",
+   "Metroid II - Return of Samus",
+   "Metroid II - Return of Samus (World).7z",
+   95965,
+   "d8b5e684e87819d6792d810bafe576da",
+   "World",
+   "Metroid II - Return of Samus (World)",
+   "Nintendo_-_Game_Boy",
+   "No-Intro_GB"
+  ],
+  [
+   "gb",
+   "Kirby's Dream Land",
+   "Kirby's Dream Land (USA, Europe).7z",
+   103985,
+   "128ada3621591bc27cab6651c5468eb3",
+   "USA, Europe",
+   "Kirby's Dream Land (USA, Europe)",
+   "Nintendo_-_Game_Boy",
+   "No-Intro_GB"
+  ],
+  [
+   "gb",
+   "Donkey Kong Land",
+   "Donkey Kong Land (USA, Europe) (SGB Enhanced).7z",
+   345828,
+   "c10983a973197f3546f43083807349f6",
+   "USA, Europe",
+   "Donkey Kong Land (USA, Europe) (SGB Enhanced)",
+   "Nintendo_-_Game_Boy",
+   "No-Intro_GB"
+  ],
+  [
+   "gb",
+   "Wario Land II",
+   "Wario Land II (USA, Europe) (SGB Enhanced).7z",
+   342864,
+   "9146d11c977bb4479c62776bd04be1a9",
+   "USA, Europe",
+   "Wario Land II (USA, Europe) (SGB Enhanced)",
+   "Nintendo_-_Game_Boy",
+   "No-Intro_GB"
+  ],
+  [
+   "gba",
+   "Metroid Fusion",
+   "Metroid Fusion (USA).7z",
+   3987138,
+   "d8b43d458b800bf9967a7b5cc31db092",
+   "USA",
+   "Metroid Fusion (USA)",
+   "Nintendo_-_Game_Boy_Advance",
+   "No-Intro_GBA"
+  ],
+  [
+   "gba",
+   "Metroid - Zero Mission",
+   "Metroid - Zero Mission (USA).7z",
+   4526916,
+   "5d6ee5556fe2999c780af1b902b8df67",
+   "USA",
+   "Metroid - Zero Mission (USA) (Virtual Console)",
+   "Nintendo_-_Game_Boy_Advance",
+   "No-Intro_GBA"
+  ],
+  [
+   "gba",
+   "Mario Kart - Super Circuit",
+   "Mario Kart - Super Circuit (USA).7z",
+   1815833,
+   "e93e943302cdfa05ecce6cbe7f9bd1c6",
+   "USA",
+   "Mario Kart - Super Circuit (USA)",
+   "Nintendo_-_Game_Boy_Advance",
+   "No-Intro_GBA"
+  ],
+  [
+   "gba",
+   "Golden Sun",
+   "Golden Sun (USA, Europe).7z",
+   6556205,
+   "6888eb815b4212df508cde97cbcfe5cc",
+   "USA, Europe",
+   "Golden Sun (USA, Europe)",
+   "Nintendo_-_Game_Boy_Advance",
+   "No-Intro_GBA"
+  ],
+  [
+   "gba",
+   "Fire Emblem",
+   "Fire Emblem (USA, Australia).7z",
+   9766645,
+   "d35fa1300b1dece4ee35366cf553c240",
+   "USA, Australia",
+   "Fire Emblem (USA, Australia)",
+   "Nintendo_-_Game_Boy_Advance",
+   "No-Intro_GBA"
+  ],
+  [
+   "gba",
+   "Advance Wars",
+   "Advance Wars (USA).7z",
+   2003827,
+   "7770604c9c259c30973d5a23d02c5334",
+   "USA",
+   "Advance Wars (USA)",
+   "Nintendo_-_Game_Boy_Advance",
+   "No-Intro_GBA"
+  ]
+ ]
+}

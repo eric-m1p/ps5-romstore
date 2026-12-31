@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "generated": "2026-12-30",
+  "source": "https://recompstore.com/catalog.json",
+  "about": "Recompiled PS5 titles that need a ROM from this store. Each link: catalog game md5 -> the RecompStore app, the folder it reads the ROM from and the accepted ROM hashes (verified at build time).",
+  "apps": {
+    "PPSA98511": {
+      "name": "ReKHCoM",
+      "author": "AngelXex",
+      "needs": "Chain of Memories ROM (GBA)",
+      "kind": "recomp"
+    },
+    "PPSA98512": {
+      "name": "Final Fantasy Tactics Advance",
+      "author": "AngelXex",
+      "needs": "Final Fantasy Tactics Advance ROM (GBA)",
+      "kind": "recomp"
+    },
+    "PPSA99451": {
+      "name": "Super Mario World",
+      "author": "TheSmokeSession",
+      "needs": "Super Mario World ROM (USA, .sfc)",
+      "kind": "recomp"
+    },
+    "PPSA99452": {
+      "name": "TMNT IV: Turtles in Time",
+      "author": "TheSmokeSession",
+      "needs": "Turtles in Time SNES ROM (USA)",
+      "kind": "recomp"
+    }
+  },
+  "links": [
+    {
+      "platform": "gba",
+      "md5": "18de1af79b50606abfef8df6b4f25eb1",
+      "app": "PPSA98511",
+      "dir": "/data/ReKHCom",
+      "as": "",
+      "ext": ".gba",
+      "rom_sha1": "10729bd884f8fdca7a310b6d606c52e46657aa48",
+      "rom_md5": "f7b81e3f3bb3b02d973fc6f145ad4416"
+    },
+    {
+      "platform": "gba",
+      "md5": "dcc4f45f17ef940b5729de9612501451",
+      "app": "PPSA98512",
+      "dir": "/data/FFTARecomp",
+      "as": "ffta.gba",
+      "ext": ".gba",
+      "rom_sha1": "4ac05441f4de70a4ec3dd932116346c61b8783d9",
+      "rom_md5": "cd99cdde3d45554c1b36fbeb8863b7bd"
+    },
+    {
+      "platform": "snes",
+      "md5": "ca1953e1c380dcafe858cf610bcf6e7c",
+      "app": "PPSA99451",
+      "dir": "/data/homebrew/PPSA99451/rom",
+      "as": "smw.sfc",
+      "ext": ".sfc",
+      "rom_sha1": "6b47bb75d16514b6a476aa0c73a683a2a4c18765",
+      "rom_md5": "cdd3c8c37322978ca8669b34bc89c804"
+    },
+    {
+      "platform": "snes",
+      "md5": "5250c0f0db1a43f4775d3e775f733338",
+      "app": "PPSA99452",
+      "dir": "/data/homebrew/PPSA99452/rom",
+      "as": "tmnt4.sfc",
+      "ext": ".sfc",
+      "rom_sha1": "4f8fc0f45023e0339e501054b253c33f479a001a",
+      "rom_md5": "807009d25eb31559974daa3e39eeccd7"
+    }
+  ]
+}
