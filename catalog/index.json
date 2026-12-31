@@ -1,6 +1,6 @@
 {
  "schema": 3,
- "generated": "2026-12-31T07:40:35Z",
+ "generated": "2026-12-31T08:02:46Z",
  "platforms": [
   {
    "id": "nes",
@@ -81,12 +81,44 @@
     "title": "No-Intro - Nintendo Game Boy Advance",
     "url": "https://archive.org/details/No-Intro_GBA"
    }
+  },
+  {
+   "id": "n64",
+   "name": "Nintendo 64",
+   "short": "N64",
+   "system": "Nintendo_-_Nintendo_64",
+   "file": "n64.json",
+   "count": 543,
+   "files": 944,
+   "bytes": 11725312713,
+   "covered": 892,
+   "source": {
+    "id": "ef_nintendo_64_no-intro_2024-02-10",
+    "title": "Nintendo - Nintendo 64 (BigEndian) (No-Intro 2024-02-10)",
+    "url": "https://archive.org/details/ef_nintendo_64_no-intro_2024-02-10"
+   }
+  },
+  {
+   "id": "ps1",
+   "name": "PlayStation",
+   "short": "PS1",
+   "system": "Sony_-_PlayStation",
+   "file": "ps1.json",
+   "count": 5793,
+   "files": 8680,
+   "bytes": 2316517235031,
+   "covered": 7637,
+   "source": {
+    "id": "psx-chd-roms",
+    "title": "PSX CHD ROMS (#, A-M, O-Z) - Redump CHD on Internet Archive",
+    "url": "https://archive.org/search?query=%22PSX%20CHD%20ROMS%22"
+   }
   }
  ],
  "total": {
-  "games": 10089,
-  "files": 13709,
-  "bytes": 15394406345
+  "games": 16425,
+  "files": 23333,
+  "bytes": 2343636954089
  },
  "featured": [
   [
@@ -448,6 +480,150 @@
    "Nintendo_-_Game_Boy_Advance",
    "No-Intro_GBA",
    "a44f8a94f5e2f6260888a82e0f7b515e0d76d16c"
+  ],
+  [
+   "n64",
+   "Super Mario 64",
+   "Super Mario 64 (USA).zip",
+   6236285,
+   "6e8bcae9d76d2175a51c69b9184f3249",
+   "USA",
+   "Super Mario 64 (USA)",
+   "Nintendo_-_Nintendo_64",
+   "ef_nintendo_64_no-intro_2024-02-10",
+   "739d1b89536792d85e751d45f27b5335b1d30c6d"
+  ],
+  [
+   "n64",
+   "GoldenEye 007",
+   "GoldenEye 007 (USA).zip",
+   10773748,
+   "18e0246b3d5beef12b815e320dfa60e3",
+   "USA",
+   "GoldenEye 007 (USA)",
+   "Nintendo_-_Nintendo_64",
+   "ef_nintendo_64_no-intro_2024-02-10",
+   "523fd4d0cf58b637bb1a7c09cb422b62428514d7"
+  ],
+  [
+   "n64",
+   "Mario Kart 64",
+   "Mario Kart 64 (USA).zip",
+   8991046,
+   "4f92e6f9a5fea9ebfc90d6a49204de7c",
+   "USA",
+   "Mario Kart 64 (USA)",
+   "Nintendo_-_Nintendo_64",
+   "ef_nintendo_64_no-intro_2024-02-10",
+   "e7aaae5fe66b8293af0c20dd2104da0f9271017d"
+  ],
+  [
+   "n64",
+   "Star Fox 64",
+   "Star Fox 64 (USA) (Rev 1).zip",
+   10618507,
+   "b1a520d8cb9901474149a1297b7a23da",
+   "USA",
+   "Star Fox 64 (USA)",
+   "Nintendo_-_Nintendo_64",
+   "ef_nintendo_64_no-intro_2024-02-10",
+   "9445dccc817a13724e3ca6f0ae0a90ba92a957cb"
+  ],
+  [
+   "n64",
+   "Super Smash Bros.",
+   "Super Smash Bros. (USA).zip",
+   12528904,
+   "ceec130f1ba6d6252f4e19d1f9b77327",
+   "USA",
+   "Super Smash Bros. (USA)",
+   "Nintendo_-_Nintendo_64",
+   "ef_nintendo_64_no-intro_2024-02-10",
+   "8712e75afc3f129393a7929ef9880810a7c2142d"
+  ],
+  [
+   "n64",
+   "Banjo-Kazooie",
+   "Banjo-Kazooie (USA) (Rev 1).zip",
+   16348377,
+   "412f9b8bdc21612db9a371bf990538f7",
+   "USA",
+   "Banjo-Kazooie (USA)",
+   "Nintendo_-_Nintendo_64",
+   "ef_nintendo_64_no-intro_2024-02-10",
+   "f528b457eb3051055821a034b9c4dcff2169c612"
+  ],
+  [
+   "ps1",
+   "Final Fantasy VII",
+   "Final Fantasy VII (USA) (Disc 1).chd",
+   482492749,
+   "1ad4fa2736e62a91c5ea542fd62c0394",
+   "USA",
+   "Final Fantasy VII (USA) (Disc 1)",
+   "Sony_-_PlayStation",
+   "psx-chd-roms-f",
+   "fc7f64e319bf1e160023854bca369553a9672d42"
+  ],
+  [
+   "ps1",
+   "Metal Gear Solid - VR Missions",
+   "Metal Gear Solid - VR Missions (USA).chd",
+   306498123,
+   "28bd0fe9527fbf9c7111b162646515a1",
+   "USA",
+   "Metal Gear Solid - VR Missions (USA)",
+   "Sony_-_PlayStation",
+   "psx-chd-roms-m",
+   "157d0e262d05023193298a35c3ee2db7206bd0c5"
+  ],
+  [
+   "ps1",
+   "Castlevania - Symphony of the Night",
+   "Castlevania - Symphony of the Night (USA).chd",
+   384686878,
+   "8f27f6dcd77f04ab92bdc86bd6df9536",
+   "USA",
+   "Castlevania - Symphony of the Night (USA)",
+   "Sony_-_PlayStation",
+   "psx-chd-roms-c",
+   "beb306b74177f5961ea2770d050da57bd88248e8"
+  ],
+  [
+   "ps1",
+   "Resident Evil 2",
+   "Resident Evil 2 (USA) (Disc 1).chd",
+   370565413,
+   "bd9835a6ca16e3dfe96fb94d4f627581",
+   "USA",
+   "Resident Evil 2 (USA) (Disc 1)",
+   "Sony_-_PlayStation",
+   "psx-chd-roms-r",
+   "7afde7aee97b5a28159de559456c5f9de7c3b504"
+  ],
+  [
+   "ps1",
+   "Gran Turismo",
+   "Gran Turismo (USA) (Rev 1).chd",
+   410251522,
+   "e495cb0aa05194d30ebe7b86e9bae138",
+   "USA",
+   "Gran Turismo (USA) (Rev 1)",
+   "Sony_-_PlayStation",
+   "psx-chd-roms-g",
+   "ebb9e22698ccfc45d2fb09131efb7626223e0ab0"
+  ],
+  [
+   "ps1",
+   "Crash Bandicoot",
+   "Crash Bandicoot (USA).chd",
+   464272975,
+   "7ce88bb483636c34c9ffbf463ce44e19",
+   "USA",
+   "Crash Bandicoot (USA)",
+   "Sony_-_PlayStation",
+   "psx-chd-roms-c",
+   "92fc3e5221eb63b805bcc6236cb0454f808181d3"
   ]
  ]
 }

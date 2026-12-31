@@ -11,7 +11,7 @@ const PLATFORM_LIMIT = 4 * 1024 * 1024;
 // reaches a path, a URL or a hash check is validated here; rows that fail are dropped.
 // SAFE_FILE must stay in step with SAFE_NAME in catalog/build_catalog.py.
 const SAFE_ID = /^[a-z0-9][a-z0-9_-]{0,23}$/;
-const SAFE_FILE = /^(?!\.)[^/\\\u0000-\u001f\u007f]{1,200}\.(zip|7z)$/i;
+const SAFE_FILE = /^(?!\.)[^/\\\u0000-\u001f\u007f]{1,200}\.(zip|7z|chd)$/i;
 const SAFE_ITEM = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const SAFE_SYSTEM = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const MD5 = /^[0-9a-f]{32}$/;
@@ -107,7 +107,8 @@ export async function fetchPlatform(platform) {
       group: Number.isSafeInteger(row[7]) && row[7] >= 0 ? row[7] : 'md5:' + row[3],
       variant: typeof row[8] === 'string' && row[8].length <= 160 ? row[8] : text(row[4]) || 'Other',
       platform: platform.id,
-      item: platform.source.id,
+      // Multi-item platforms (schema 3 row[9]) name the Internet Archive item per row.
+      item: typeof row[9] === 'string' && SAFE_ITEM.test(row[9]) ? row[9] : platform.source.id,
       system: platform.system,
     };
     if (isValidGame(game)) games.push(game);

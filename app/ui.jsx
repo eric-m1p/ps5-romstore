@@ -12,17 +12,22 @@ function toneFor(platform) {
   if (platform === 'genesis') return 'bg-gradient-to-br from-blue-900 to-slate-950';
   if (platform === 'gb') return 'bg-gradient-to-br from-emerald-900 to-slate-950';
   if (platform === 'gba') return 'bg-gradient-to-br from-indigo-900 to-slate-950';
+  if (platform === 'n64') return 'bg-gradient-to-br from-green-900 to-slate-950';
+  if (platform === 'ps1') return 'bg-gradient-to-br from-cyan-900 to-slate-950';
   return PLACEHOLDER_FULL;
 }
 
-const SHORT = {nes: 'NES', snes: 'SNES', genesis: 'GEN', gb: 'GB', gba: 'GBA'};
+const SHORT = {nes: 'NES', snes: 'SNES', genesis: 'GEN', gb: 'GB', gba: 'GBA', n64: 'N64', ps1: 'PS1'};
 
 // libretro-thumbnails has no fixed per-system size — it only caps width at 512px —
 // so the frame follows each console's modal scan shape, measured over ~150 covers:
 //   nes 512x731, genesis 483x680  -> portrait 3:4
 //   snes 512x364                  -> landscape 1.41
 //   gb 256/512 square, gba 256/500 square (+ a 500x315 minority) -> 1:1
-const SHAPE = {nes: 'portrait', genesis: 'portrait', snes: 'landscape', gb: 'square', gba: 'square'};
+//   n64 512x374 (US boxes; some 512x720 PAL ones) -> landscape 1.37
+//   ps1 512x512 (US jewel cases) -> 1:1
+const SHAPE = {nes: 'portrait', genesis: 'portrait', snes: 'landscape', gb: 'square', gba: 'square',
+  n64: 'landscape', ps1: 'square'};
 
 export function shapeOf(platform) {
   return SHAPE[platform] || 'portrait';
@@ -40,7 +45,9 @@ export function Cover({game, size, hideLabel}) {
       : game.platform === 'genesis' ? 'bg-gradient-to-br from-blue-900 to-slate-950'
         : game.platform === 'gb' ? 'bg-gradient-to-br from-emerald-900 to-slate-950'
           : game.platform === 'gba' ? 'bg-gradient-to-br from-indigo-900 to-slate-950'
-            : 'bg-gradient-to-br from-slate-800 to-slate-950';
+            : game.platform === 'n64' ? 'bg-gradient-to-br from-green-900 to-slate-950'
+              : game.platform === 'ps1' ? 'bg-gradient-to-br from-cyan-900 to-slate-950'
+                : 'bg-gradient-to-br from-slate-800 to-slate-950';
   const artShape = shapeOf(game.platform);
   const shape = size === 'bg' ? 'absolute inset-0 w-full h-full'
     : size === 'fillRounded' ? 'w-full h-full rounded-lg'

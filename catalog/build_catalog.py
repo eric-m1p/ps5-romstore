@@ -17,6 +17,8 @@ Output:
     catalog/index.json          platforms, counts, sources, featured picks
     catalog/<platform>.json     one file per platform:
                                 [title, file, size, md5, region, cover, sha1, group, variant]
+                                plus the source item as a 10th value when the platform is
+                                spread over several Internet Archive items ("sources").
 
 Betas, prototypes, demos (and samples, kiosk and preview builds) are left out. The
 remaining files are grouped by title: `group` numbers the title within the file and
@@ -92,6 +94,41 @@ PLATFORMS = [
         "exts": (".zip", ".7z"),
         "source": "No-Intro_GBA",
     },
+    {
+        "id": "n64",
+        "name": "Nintendo 64",
+        "short": "N64",
+        "system": "Nintendo_-_Nintendo_64",
+        "exts": (".zip", ".7z"),
+        "source": "ef_nintendo_64_no-intro_2024-02-10",
+    },
+    {
+        # Redump CHD set on Internet Archive, split over per-letter items: one .chd per disc, no
+        # extraction (the store keeps the image as is). "#" and "A-Z" live in differently named
+        # items. The letter N item (psx-chd-roms-n) is login-restricted on archive.org (HTTP 401
+        # without an account), so it is left out; the single-item USA CHD set
+        # (PS1_US_CHD_Arquivista) is login-restricted the same way.
+        "id": "ps1",
+        "name": "PlayStation",
+        "short": "PS1",
+        "system": "Sony_-_PlayStation",
+        "exts": (".chd",),
+        "sources": [
+            "psxchd1", "psxchda",
+            "psx-chd-roms-b", "psx-chd-roms-c", "psx-chd-roms-d", "psx-chd-roms-e",
+            "psx-chd-roms-f", "psx-chd-roms-g", "psx-chd-roms-h", "psx-chd-roms-i",
+            "jikuu-tantei-dd-maboroshi-no-lorelei-japan-disc-2-rev-1",
+            "psx-chd-roms-k", "psx-chd-roms-l", "psx-chd-roms-m",
+            "psx-chd-roms-o", "psx-chd-roms-p", "psx-chd-roms-q", "psx-chd-roms-r",
+            "psx-chd-roms-s", "twisted-metal-4-usa", "um-jammer-lammy-europe-en-fr-de-es-it",
+            "psx-chd-roms-u-z",
+        ],
+        "source": {
+            "id": "psx-chd-roms",
+            "title": "PSX CHD ROMS (#, A-M, O-Z) - Redump CHD on Internet Archive",
+            "url": "https://archive.org/search?query=%22PSX%20CHD%20ROMS%22",
+        },
+    },
 ]
 
 REGION_WORDS = {
@@ -101,13 +138,25 @@ REGION_WORDS = {
     "Scandinavia", "Denmark", "Norway", "Finland", "Mexico", "Portugal",
 }
 REGION_RANK = {"USA": 0, "World": 1, "Europe": 2, "Japan": 3}
+# Some sets abbreviate the region tag ("(US)", "(JP)", "(EU)").
+REGION_ALIAS = {"US": "USA", "JP": "Japan", "EU": "Europe"}
+# Multi-disc sets name their files "Title (US) - CD1.chd"; the suffix is a variant label.
+DISC_RE = re.compile(r"\s+-\s+CD(\d+)$", re.IGNORECASE)
+
+
+def split_disc(stem):
+    """(stem without the " - CDn" suffix, "Disc n" or "")."""
+    match = DISC_RE.search(stem)
+    if not match:
+        return stem, ""
+    return stem[: match.start()].rstrip(), "Disc " + str(int(match.group(1)))
 
 TAG_RE = re.compile(r"\s*\(([^()]*)\)")
 BRACKET_RE = re.compile(r"\s*\[[^\[\]]*\]")
 ARTICLE_RE = re.compile(r"^(.*), (The|A|An)$")
 # Must match the app's check (app/lib/catalog.js): one path segment, no control
-# characters, no backslash, not hidden, a .zip or .7z archive.
-SAFE_NAME = re.compile(r"^(?!\.)[^/\\\x00-\x1f\x7f]{1,200}\.(zip|7z)$", re.IGNORECASE)
+# characters, no backslash, not hidden, a .zip/.7z archive or a .chd disc image.
+SAFE_NAME = re.compile(r"^(?!\.)[^/\\\x00-\x1f\x7f]{1,200}\.(zip|7z|chd)$", re.IGNORECASE)
 HEX = {32: re.compile(r"^[0-9a-f]{32}$"), 40: re.compile(r"^[0-9a-f]{40}$")}
 HIDDEN_TAG = re.compile(r"\b(Beta|Proto|Prototype|Demo|Sample|Kiosk|Preview)\b", re.IGNORECASE)
 LANGUAGE_TAG = re.compile(r"^[A-Z][a-z](,[A-Z][a-z])*$")
@@ -145,6 +194,16 @@ CURATED = {
         "Metroid Fusion", "Metroid - Zero Mission", "Mario Kart - Super Circuit",
         "Golden Sun", "Fire Emblem", "Advance Wars", "Castlevania - Aria of Sorrow",
         "Mega Man Battle Network", "Mother 3", "Final Fantasy Tactics Advance",
+    ],
+    "n64": [
+        "Super Mario 64", "The Legend of Zelda - Ocarina of Time", "GoldenEye 007",
+        "Mario Kart 64", "Star Fox 64", "Super Smash Bros.", "Banjo-Kazooie", "Perfect Dark",
+        "The Legend of Zelda - Majora's Mask", "Conker's Bad Fur Day", "Paper Mario", "F-Zero X",
+    ],
+    "ps1": [
+        "Final Fantasy VII", "Metal Gear Solid", "Castlevania - Symphony of the Night",
+        "Resident Evil 2", "Gran Turismo", "Crash Bandicoot", "Spyro the Dragon", "Tekken 3",
+        "Silent Hill", "Chrono Cross", "Final Fantasy Tactics", "Tony Hawk's Pro Skater 2",
     ],
 }
 
@@ -297,13 +356,14 @@ def _thumbs_from_cdn(platform):
 def parse_name(filename):
     """No-Intro style name -> (display title, region)."""
     stem = filename
-    for ext in (".zip", ".7z"):
+    for ext in (".zip", ".7z", ".chd"):
         if stem.lower().endswith(ext):
             stem = stem[: -len(ext)]
             break
+    stem = split_disc(stem)[0]
     region = ""
     for group in TAG_RE.findall(stem):
-        parts = [part.strip() for part in group.split(",")]
+        parts = [REGION_ALIAS.get(part.strip(), part.strip()) for part in group.split(",")]
         if any(part in REGION_WORDS for part in parts):
             if not region:
                 region = ", ".join(parts)
@@ -316,13 +376,14 @@ def parse_name(filename):
 
 def classify(filename):
     """-> (hidden, variant label, preference key: lower is better within one label)."""
-    stem = re.sub(r"\.(zip|7z)$", "", filename, flags=re.IGNORECASE)
+    stem = re.sub(r"\.(zip|7z|chd)$", "", filename, flags=re.IGNORECASE)
     region, extras, revision, alt = "", [], (), 0
+    stem, disc = split_disc(stem)
     for tag in TAG_RE.findall(stem):
         tag = tag.strip()
         if HIDDEN_TAG.search(tag):
             return True, "", ()
-        parts = [part.strip() for part in tag.split(",")]
+        parts = [REGION_ALIAS.get(part.strip(), part.strip()) for part in tag.split(",")]
         if not region and any(part in REGION_WORDS for part in parts):
             region = ", ".join(parts)
         elif LANGUAGE_TAG.match(tag):
@@ -335,6 +396,8 @@ def classify(filename):
             alt = 1
         else:
             extras.append(tag)
+    if disc:
+        extras.append(disc)
     label = (region or "Other") + ("" if not extras else " · " + ", ".join(extras))
     return False, label, (alt, tuple(-x for x in revision) or (1,))
 
@@ -358,14 +421,14 @@ def old_counts(path):
 
 def match_keys(stem):
     """Normalized lookup keys for a name or thumbnail stem."""
-    clean = BRACKET_RE.sub("", stem)
+    clean = split_disc(BRACKET_RE.sub("", stem))[0]
     base = TAG_RE.sub("", clean).strip().lower()
     base = re.sub(r"&", "and", base)
     base = re.sub(r"[^a-z0-9]+", "", base)
     regions = []
     for group in TAG_RE.findall(clean):
         for part in group.split(","):
-            part = part.strip()
+            part = REGION_ALIAS.get(part.strip(), part.strip())
             if part in REGION_WORDS:
                 regions.append(part)
     return base, tuple(regions)
@@ -422,48 +485,52 @@ def main():
     total_bytes = 0
 
     for platform in PLATFORMS:
-        identifier = platform["source"]
-        payload = fetch_metadata(identifier, refresh=args.refresh)
+        multi = "sources" in platform
+        identifiers = platform["sources"] if multi else [platform["source"]]
         stems = fetch_thumbs(platform, refresh=args.refresh)
         thumb_index = build_thumb_index(list(stems))
         entries = []
-        for item in payload.get("files", []):
-            name = item.get("name", "")
-            if not name or name.startswith("_") or "/" in name:
-                continue
-            if not name.lower().endswith(platform["exts"]):
-                continue
-            if not SAFE_NAME.match(name):
-                print(f"skip {identifier}: unsafe file name {name!r}", file=sys.stderr)
-                continue
-            try:
-                size = int(item.get("size", 0))
-            except (TypeError, ValueError):
-                continue
-            md5 = str(item.get("md5", "")).lower()
-            sha1 = str(item.get("sha1", "")).lower()
-            if size <= 0 or not HEX[32].match(md5) or not HEX[40].match(sha1):
-                continue
-            hidden, label, preference = classify(name)
-            if hidden:
-                continue
-            title, region = parse_name(name)
-            file_stem = name.rsplit(".", 1)[0]
-            found = find_cover(file_stem, thumb_index) if stems else ""
-            cover = stems.get(found, found) if found else ""
-            entries.append(([title, name, size, md5, region, cover, sha1], label, preference))
+        payload = None
+        for identifier in identifiers:
+            payload = fetch_metadata(identifier, refresh=args.refresh)
+            for item in payload.get("files", []):
+                name = item.get("name", "")
+                if not name or name.startswith("_") or "/" in name:
+                    continue
+                if not name.lower().endswith(platform["exts"]):
+                    continue
+                if not SAFE_NAME.match(name):
+                    print(f"skip {identifier}: unsafe file name {name!r}", file=sys.stderr)
+                    continue
+                try:
+                    size = int(item.get("size", 0))
+                except (TypeError, ValueError):
+                    continue
+                md5 = str(item.get("md5", "")).lower()
+                sha1 = str(item.get("sha1", "")).lower()
+                if size <= 0 or not HEX[32].match(md5) or not HEX[40].match(sha1):
+                    continue
+                hidden, label, preference = classify(name)
+                if hidden:
+                    continue
+                title, region = parse_name(name)
+                file_stem = name.rsplit(".", 1)[0]
+                found = find_cover(file_stem, thumb_index) if stems else ""
+                cover = stems.get(found, found) if found else ""
+                entries.append(([title, name, size, md5, region, cover, sha1], label, preference, identifier))
         if not entries:
-            raise SystemExit(f"{identifier}: no ROM archives found")
+            raise SystemExit(f"{identifiers[0]}: no ROM archives found")
         # One file per (title, variant label): no Alt, newest revision, has cover, shortest name.
         best = {}
-        for row, label, preference in entries:
+        for row, label, preference, item_id in entries:
             key = (row[0].lower(), label)
             rank = (preference, not row[5], len(row[1]))
             if key not in best or rank < best[key][0]:
-                best[key] = (rank, row, label)
+                best[key] = (rank, row, label, item_id)
         titles = sorted({key[0] for key in best})
         group_of = {title: index for index, title in enumerate(titles)}
-        entries = [row + [group_of[key[0]], label] for key, (_, row, label) in best.items()]
+        entries = [row + [group_of[key[0]], label] + ([item_id] if multi else [])
+                   for key, (_, row, label, item_id) in best.items()]
         entries.sort(key=lambda entry: (entry[7], label_rank(entry[8])))
 
         covered = sum(1 for entry in entries if entry[5])
@@ -488,10 +555,10 @@ def main():
             "files": len(entries),
             "bytes": size_bytes,
             "covered": covered,
-            "source": {
-                "id": identifier,
-                "title": payload.get("metadata", {}).get("title", identifier),
-                "url": "https://archive.org/details/" + identifier,
+            "source": platform["source"] if multi else {
+                "id": identifiers[0],
+                "title": payload.get("metadata", {}).get("title", identifiers[0]),
+                "url": "https://archive.org/details/" + identifiers[0],
             },
         })
         print(f"{platform['id']:8} {len(titles):5} titles  {len(entries):5} files  {size_bytes / 1e9:6.2f} GB  covers {covered:5} ({100 * covered / len(entries):.0f}%)")
@@ -514,7 +581,7 @@ def main():
                 continue
             picked.append([
                 platform["id"], best[0], best[1], best[2], best[3], best[4], best[5],
-                platform["system"], identifier, best[6],
+                platform["system"], best[9] if multi else identifiers[0], best[6],
             ])
             if len(picked) >= 6:
                 break

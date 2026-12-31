@@ -29,6 +29,7 @@ function fileKind(file) {
   const lower = String(file).toLowerCase();
   if (lower.endsWith('.7z')) return '7z archive';
   if (lower.endsWith('.zip')) return 'ZIP archive';
+  if (lower.endsWith('.chd')) return 'CHD disc image';
   return 'ROM file';
 }
 
