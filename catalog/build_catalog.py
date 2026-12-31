@@ -136,6 +136,40 @@ PLATFORMS = [
             "url": "https://archive.org/search?query=%22PSX%20CHD%20ROMS%22",
         },
     },
+    {
+        # Redump USA DVD-CHD set on Internet Archive, split over per-letter items
+        # (one .chd per disc, no extraction; PS2 CHDs are compressible DVDs, ~1-4 GB each).
+        # The series mixes open and login-restricted letters: part-0, B, C, E, F, G (g_202207),
+        # H, I, J, K, L, P, Q, X, Z answer anonymous GETs; parts A, D, M, N, O, R, S, T, U, V, W, Y
+        # are in the `loggedin` collection (HTTP 401 without an account). The gated letters stay
+        # in the catalog (metadata lists them) and work once a mirror copies them to open items.
+        "id": "ps2",
+        "name": "PlayStation 2",
+        "short": "PS2",
+        "system": "Sony_-_PlayStation_2",
+        "exts": (".chd",),
+        "sources": [
+            "ps2-redump-usa-chd-part-0", "ps2-redump-usa-chd-part-0_202607",
+            "ps2-redump-usa-chd-part-A", "ps2-redump-usa-chd-part-B",
+            "ps2-redump-usa-chd-part-C", "ps2-redump-usa-chd-part-D",
+            "ps2-redump-usa-chd-part-E", "ps2-redump-usa-chd-part-F",
+            "ps2-redump-usa-chd-part-g_202207", "ps2-redump-usa-chd-part-H",
+            "ps2-redump-usa-chd-part-I", "ps2-redump-usa-chd-part-J",
+            "ps2-redump-usa-chd-part-K", "ps2-redump-usa-chd-part-L",
+            "ps2-redump-usa-chd-part-M", "ps2-redump-usa-chd-part-N",
+            "ps2-redump-usa-chd-part-O", "ps2-redump-usa-chd-part-P",
+            "ps2-redump-usa-chd-part-Q", "ps2-redump-usa-chd-part-R",
+            "ps2-redump-usa-chd-part-S", "ps2-redump-usa-chd-part-T",
+            "ps2-redump-usa-chd-part-U", "ps2-redump-usa-chd-part-V",
+            "ps2-redump-usa-chd-part-W", "ps2-redump-usa-chd-part-X",
+            "ps2-redump-usa-chd-part-Y", "ps2-redump-usa-chd-part-Z",
+        ],
+        "source": {
+            "id": "ps2-redump-usa-chd",
+            "title": "ps2 redump usa chd parts (#, A-Z) - Redump CHD on Internet Archive",
+            "url": "https://archive.org/search?query=%22ps2%20redump%20usa%20chd%22",
+        },
+    },
 ]
 
 REGION_WORDS = {
@@ -216,6 +250,13 @@ CURATED = {
         "Final Fantasy VII", "Metal Gear Solid", "Castlevania - Symphony of the Night",
         "Resident Evil 2", "Gran Turismo", "Crash Bandicoot", "Spyro the Dragon", "Tekken 3",
         "Silent Hill", "Chrono Cross", "Final Fantasy Tactics", "Tony Hawk's Pro Skater 2",
+    ],
+    "ps2": [
+        "Grand Theft Auto - San Andreas", "Grand Theft Auto III", "Metal Gear Solid 2",
+        "Metal Gear Solid 3", "Shadow of the Colossus", "God of War", "Gran Turismo 4",
+        "Final Fantasy X", "Kingdom Hearts", "Resident Evil 4", "Silent Hill 2",
+        "Devil May Cry", "Ico", "Okami", "Persona 4", "Tekken 5", "Ratchet & Clank",
+        "Jak and Daxter", "Sly Cooper", "Guitar Hero",
     ],
 }
 

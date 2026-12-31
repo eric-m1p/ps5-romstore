@@ -1,6 +1,6 @@
 {
  "schema": 3,
- "generated": "2026-12-31T08:36:45Z",
+ "generated": "2026-12-31T21:32:53Z",
  "platforms": [
   {
    "id": "nes",
@@ -104,21 +104,37 @@
    "short": "PS1",
    "system": "Sony_-_PlayStation",
    "file": "ps1.json",
-   "count": 5461,
-   "files": 8157,
-   "bytes": 2188949159025,
-   "covered": 7498,
+   "count": 5586,
+   "files": 8283,
+   "bytes": 2220910790110,
+   "covered": 7624,
    "source": {
     "id": "psx-chd-roms",
     "title": "PSX CHD ROMS (#, A-M, O-Z) - Redump CHD on Internet Archive",
     "url": "https://archive.org/search?query=%22PSX%20CHD%20ROMS%22"
    }
+  },
+  {
+   "id": "ps2",
+   "name": "PlayStation 2",
+   "short": "PS2",
+   "system": "Sony_-_PlayStation_2",
+   "file": "ps2.json",
+   "count": 1790,
+   "files": 1814,
+   "bytes": 2893876785330,
+   "covered": 1789,
+   "source": {
+    "id": "ps2-redump-usa-chd",
+    "title": "ps2 redump usa chd parts (#, A-Z) - Redump CHD on Internet Archive",
+    "url": "https://archive.org/search?query=%22ps2%20redump%20usa%20chd%22"
+   }
   }
  ],
  "total": {
-  "games": 16091,
-  "files": 22807,
-  "bytes": 2216068282631
+  "games": 18006,
+  "files": 24747,
+  "bytes": 5141906699046
  },
  "featured": [
   [
@@ -624,6 +640,78 @@
    "Sony_-_PlayStation",
    "psx-chd-roms-c",
    "92fc3e5221eb63b805bcc6236cb0454f808181d3"
+  ],
+  [
+   "ps2",
+   "Grand Theft Auto - San Andreas",
+   "Grand Theft Auto - San Andreas (USA) (v3.00).chd",
+   2709797018,
+   "9e2e66277d3c65d12af300d93dc7071f",
+   "USA",
+   "Grand Theft Auto - San Andreas (USA) (v1.03)",
+   "Sony_-_PlayStation_2",
+   "ps2-redump-usa-chd-part-g_202207",
+   "89a68c566dcc38baad7e89e600dfda42ef76fa35"
+  ],
+  [
+   "ps2",
+   "Grand Theft Auto III",
+   "Grand Theft Auto III (USA).chd",
+   1091672939,
+   "9612f2d5d15885c421695fce7f0391bd",
+   "USA",
+   "Grand Theft Auto III (USA, Canada)",
+   "Sony_-_PlayStation_2",
+   "ps2-redump-usa-chd-part-g_202207",
+   "c9efc1cf48352aad401f4716bced64f4020733e7"
+  ],
+  [
+   "ps2",
+   "Metal Gear Solid 2 - Substance",
+   "Metal Gear Solid 2 - Substance (USA).chd",
+   4410047336,
+   "0bdbb4b214cb41b44ca60bfcd25faa8e",
+   "USA",
+   "Metal Gear Solid 2 - Substance (USA)",
+   "Sony_-_PlayStation_2",
+   "ps2-redump-usa-chd-part-M",
+   "36809c2d10d7dd268d2713e23b69f39de9b6b612"
+  ],
+  [
+   "ps2",
+   "Metal Gear Solid 3 - Snake Eater",
+   "Metal Gear Solid 3 - Snake Eater (USA).chd",
+   3477056457,
+   "e2540294e1c35a9f505ec57fb4c0b5c1",
+   "USA",
+   "Metal Gear Solid 3 - Snake Eater (USA)",
+   "Sony_-_PlayStation_2",
+   "ps2-redump-usa-chd-part-M",
+   "1ceffd82f0128d82ed4f30d4ea377054d5ba479b"
+  ],
+  [
+   "ps2",
+   "Shadow of the Colossus",
+   "Shadow of the Colossus (USA).chd",
+   1110008023,
+   "892cf877dd8ae464414374c1927104a5",
+   "USA",
+   "Shadow of the Colossus (USA)",
+   "Sony_-_PlayStation_2",
+   "ps2-redump-usa-chd-part-S",
+   "92e624858a6f9b5f3c606219250f0ffb94d124c9"
+  ],
+  [
+   "ps2",
+   "God of War",
+   "God of War (USA).chd",
+   7285191143,
+   "32c9cf5079b988188ef01f44a0ce1310",
+   "USA",
+   "God of War (USA)",
+   "Sony_-_PlayStation_2",
+   "ps2-redump-usa-chd-part-g_202207",
+   "c3a79ff95781e11384f17a5b79bb32e2d39bb6c0"
   ]
  ]
 }
