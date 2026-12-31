@@ -12,10 +12,11 @@ name: mirror-ps1-n-usa
 #   IA_S3_ACCESS    archive.org S3 access key   (https://archive.org/account/s3.php)
 #   IA_S3_SECRET    archive.org S3 secret key
 #
-# Dispatch it (Actions > mirror-ps1-n-usa > Run workflow). Runs resume: files
-# already in the target item (same name and size) are skipped, a run stops
-# cleanly before its time budget, so dispatch again until the job's summary says
-# "complete". On the complete run the catalog is rebuilt and committed.
+# Dispatch it once (Actions > mirror-ps1-n-usa > Run workflow). Runs resume:
+# files already in the target item (same name and size) are skipped. A run that
+# spends its time budget stops cleanly and dispatches the next run itself (the
+# whole set takes a few runs at archive.org's upload rate); the run that mirrors
+# the last file also rebuilds and commits the catalog.
 
 on:
   workflow_dispatch:
@@ -26,6 +27,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: mirror-ps1-n-usa
@@ -74,3 +76,12 @@ jobs:
           fi
           git commit -m "catalog: add PS1 N titles (USA CHD mirror psx-chd-roms-n-usa)"
           git push
+
+      - name: Continue with the next batch
+        if: success() && steps.mirror.outputs.complete == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUDGET_MINUTES: ${{ inputs.budget_minutes }}
+        run: |
+          gh workflow run mirror-ps1-n-usa.yml --repo "$GITHUB_REPOSITORY" -f budget_minutes="$BUDGET_MINUTES"
+          echo "::notice::Dispatched the next batch."
