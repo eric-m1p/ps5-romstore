@@ -73,12 +73,27 @@ function recompFor(recomp, platform, game) {
 // One native download task per game, kept outside React state.
 const tasks = {};
 
+// The download queue is saved so it survives an app restart or a power cut: unfinished jobs
+// come back queued (their .part files resume) and finished rows stay visible until hidden.
+function restoreJobs() {
+  const saved = readJson(storagePath('downloads'), null);
+  if (!Array.isArray(saved)) return [];
+  const out = [];
+  for (const entry of saved) {
+    if (!entry || typeof entry.md5 !== 'string' || typeof entry.platform !== 'string'
+      || typeof entry.file !== 'string' || !Number.isFinite(entry.size)) continue;
+    const terminal = entry.state === 'completed' || entry.state === 'failed' || entry.state === 'cancelled';
+    out.push({...entry, state: terminal ? entry.state : 'queued', speed: 0});
+  }
+  return out;
+}
+
 function App() {
   useInterfaceSounds();
   const [index, setIndex] = useState({status: 'loading', data: null, error: ''});
   const [catalogs, setCatalogs] = useState({});
   const [route, setRoute] = useState({name: 'home'});
-  const [jobs, setJobs] = useState([]);
+  const [jobs, setJobs] = useState(restoreJobs);
   const [installed, setInstalled] = useState({});
   const [favorites, setFavorites] = useState({});
   const [root] = useState(() => resolveRoot());
@@ -91,7 +106,7 @@ function App() {
   const settingsRef = useRef(settings);
   const catalogsRef = useRef({});
 
-  const jobsRef = useRef([]);
+  const jobsRef = useRef(jobs);
   const installedRef = useRef({});
   const favoritesRef = useRef({});
   const activeRef = useRef(null);
@@ -341,6 +356,29 @@ function App() {
   }, [runJob]);
 
   useEffect(() => { pumpRef.current = pump; }, [pump]);
+
+  // Write the queue when a job is added, removed or changes state (not on progress ticks).
+  const savedSignature = useRef('');
+  useEffect(() => {
+    const signature = jobs.map(job => job.md5 + ':' + job.state + ':' + (job.step || '')).join('|');
+    if (signature === savedSignature.current) return;
+    savedSignature.current = signature;
+    writeJson(storagePath('downloads'), jobs.map(job => {
+      const {speed, ...rest} = job;
+      return rest;
+    }));
+  }, [jobs]);
+
+  // A queue restored from disk starts on boot: queued jobs resume, partial files continue.
+  const resumedRef = useRef(false);
+  useEffect(() => {
+    if (resumedRef.current) return;
+    resumedRef.current = true;
+    if (jobsRef.current.some(job => job.state === 'queued')) {
+      refreshStorage();
+      if (pumpRef.current) pumpRef.current();
+    }
+  }, [refreshStorage]);
 
   const startDownload = useCallback((platform, requested) => {
     // The whole release from the loaded catalog (all discs); a saved favorite or featured row may
