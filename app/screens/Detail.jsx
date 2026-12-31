@@ -1,7 +1,7 @@
 // Copyright (C) 2026 ROM Store contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 import {useEffect, useState} from 'react';
-import {View, Text, Image, FocusScope} from '@ps5-react/core';
+import {View, Text, Image, ScrollView, FocusScope} from '@ps5-react/core';
 import {coverUrl} from '../lib/catalog.js';
 import {formatBytes, formatSpeed, clamp01} from '../lib/format.js';
 import {ARCHIVE_DETAILS} from '../config.js';
@@ -52,13 +52,43 @@ function RelatedCard({game, onOpen, installed}) {
   );
 }
 
-export function DetailScreen({platform, game, job, installed, installedMap, favorite, related,
+// The region dropdown: every release of this title, best first; the current one is marked.
+function RegionMenu({variants, current, installedMap, onPick, onClose}) {
+  return (
+    <FocusScope trap autoFocus onBack={() => { onClose(); return true; }}>
+      <View className="absolute inset-0 bg-black/70 items-center justify-center">
+        <View className="w-[760px] max-h-[760px] p-8 gap-4 rounded-2xl border-2 border-edge bg-panel">
+          <Text className="font-inter text-xs text-accent tracking-widest">CHOOSE A RELEASE</Text>
+          <ScrollView className="max-h-[620px]">
+            <View className="gap-2">
+              {variants.map(variant => (
+                <View key={variant.md5} onPress={() => onPick(variant)} selected={variant.md5 === current.md5}
+                  autoFocus={variant.md5 === current.md5}
+                  className="flex-row items-center gap-4 px-5 py-3 rounded-xl border-2 border-transparent
+                    selected:bg-slate-700 focused:border-accent focused:bg-panel-focus">
+                  <Text className="font-inter text-base text-white flex-1" numberOfLines={1}>{variant.variant}</Text>
+                  {installedMap && installedMap[variant.md5]
+                    ? <Text className="font-inter text-sm text-good">Installed</Text> : null}
+                  <Text className="font-inter text-sm text-slate-400">{formatBytes(variant.size)}</Text>
+                </View>
+              ))}
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </FocusScope>
+  );
+}
+
+export function DetailScreen({platform, game, job, installed, installedMap, favorite, related, variants, onSelectVariant,
   recompLink, recompApp, provide, onProvide,
   onDownload, onCancel, onRetry, onRemove, onToggleFavorite, onOpenRelated, onBack}) {
   const active = job && (job.state === 'queued' || job.state === 'probing' || job.state === 'downloading'
     || job.state === 'verifying' || job.state === 'merging' || job.state === 'active' || job.state === 'extracting');
   const progressed = job && job.total ? clamp01(job.written / job.total) : 0;
   const [tint, setTint] = useState('');
+  const [picking, setPicking] = useState(false);
+  const releases = variants && variants.length ? variants : [game];
   let provideText = '';
   if (provide) {
     if (provide.state === 'queued') provideText = `Waiting for the download, then starting ${provide.app}…`;
@@ -99,6 +129,15 @@ export function DetailScreen({platform, game, job, installed, installedMap, favo
                 </Text>
                 <Text className="font-inter text-3xl text-white" numberOfLines={2}>{game.title}</Text>
               </View>
+
+              {releases.length > 1 ? (
+                <View className="flex-row items-center gap-3">
+                  <Btn label={`Region: ${game.variant || game.region || 'Other'}`} onPress={() => setPicking(true)} />
+                  <Text className="font-inter text-sm text-slate-400">
+                    {`${releases.length - 1} other ${releases.length === 2 ? 'release' : 'releases'}`}
+                  </Text>
+                </View>
+              ) : null}
 
               <View className="flex-row gap-2">
                 {game.region ? <Tag label={game.region} /> : null}
@@ -201,6 +240,14 @@ export function DetailScreen({platform, game, job, installed, installedMap, favo
         <View className="pt-2 mt-2 border-t border-edge">
           <Hint>X: select    Circle: back</Hint>
         </View>
+        {picking ? (
+          <RegionMenu variants={releases} current={game} installedMap={installedMap}
+            onClose={() => setPicking(false)}
+            onPick={variant => {
+              setPicking(false);
+              if (variant.md5 !== game.md5 && onSelectVariant) onSelectVariant(variant);
+            }} />
+        ) : null}
       </View>
     </FocusScope>
   );

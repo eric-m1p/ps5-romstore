@@ -1,24 +1,74 @@
 name: catalog
 
+# Weekly rebuild of catalog/*.json from Internet Archive metadata.
+# A normal refresh is committed to main. If build_catalog.py's shrink guard trips
+# (a platform lost more than 10% of its files or covers), the refresh goes to a
+# branch and a pull request instead, so a gutted source can't reach consoles.
+# Creating that PR needs Settings > Actions > General >
+# "Allow GitHub Actions to create and approve pull requests".
+
 on:
   schedule:
-    - cron: '0 6 * * 1'
+    - cron: '17 6 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: write
+  pull-requests: write
+
+concurrency:
+  group: catalog
+  cancel-in-progress: false
 
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - name: Rebuild catalog from Internet Archive metadata
-        run: python3 catalog/build_catalog.py --refresh
-      - name: Commit refreshed catalog
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Rebuild catalog
+        id: build
+        env:
+          # Authenticated GitHub tree API calls (cover lists); unauthenticated ones hit the
+          # shared runner rate limit and fall back to the stale libretro CDN listing.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          python3 catalog/build_catalog.py --refresh
+          code=$?
+          set -e
+          if [ "$code" -eq 3 ]; then
+            # Shrink guard tripped: build from the metadata just cached, for review only.
+            python3 catalog/build_catalog.py --allow-drop
+            echo "review=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" -ne 0 ]; then
+            exit "$code"
+          fi
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REVIEW: ${{ steps.build.outputs.review }}
         run: |
           git config user.name "catalog-refresh"
           git config user.email "catalog-refresh@users.noreply.github.com"
-          git add catalog/index.json catalog/*.json
-          git diff --cached --quiet || git commit -m "catalog: weekly refresh"
-          git push
+          git add catalog/*.json
+          if git diff --cached --quiet; then
+            echo "Catalog unchanged."
+            exit 0
+          fi
+          if [ "$REVIEW" = "true" ]; then
+            branch="catalog-review-$(date -u +%Y%m%d)"
+            git switch -c "$branch"
+            git commit -m "catalog: refresh held for review (shrink guard)"
+            git push --force origin "$branch"
+            gh pr create --base main --head "$branch" \
+              --title "Catalog refresh held for review" \
+              --body-file catalog/.cache/guard.txt \
+              || { echo "::error::Pushed $branch but could not open a PR (see the workflow header comment)."; exit 1; }
+            echo "::warning::Shrink guard tripped; refresh is on $branch for review."
+          else
+            git commit -m "catalog: weekly refresh"
+            git push
+          fi

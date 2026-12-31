@@ -5,7 +5,7 @@ import {AppRegistry, View, FileSystem, Downloads, Launch} from '@ps5-react/core'
 import {useInterfaceSounds} from './sounds.js';
 import {ARCHIVE_DOWNLOAD} from './config.js';
 import {archivePath} from './lib/format.js';
-import {fetchIndex, fetchPlatform, fetchRecomp, isValidGame} from './lib/catalog.js';
+import {fetchIndex, fetchPlatform, fetchRecomp, groupGames, isValidGame} from './lib/catalog.js';
 import {provideRom, recompLinks} from './lib/recomp.js';
 import {extractBeside, isArchive} from './lib/extract.js';
 import {
@@ -37,35 +37,32 @@ function isTerminal(state) {
   return TERMINAL_STATES[state] === true;
 }
 
-// Same-platform neighbours with cover art, around the current title.
+// Same-platform neighbouring titles with cover art, each shown by its default variant.
 function relatedFor(catalog, game) {
   if (!catalog || catalog.status !== 'ready') return [];
-  const games = catalog.games;
+  const groups = catalog.groups;
+  const own = catalog.groupOf[game.md5];
+  const start = own ? groups.indexOf(own) : -1;
   const out = [];
-  const seen = {};
-  seen[game.md5] = true;
-  seen[game.title.toLowerCase()] = true;
-  const consider = entry => {
-    if (!entry || out.length >= 6 || seen[entry.md5] || !entry.cover) return;
-    const titleKey = entry.title.toLowerCase();
-    if (seen[titleKey]) return;
-    seen[entry.md5] = true;
-    seen[titleKey] = true;
-    out.push(entry);
+  const consider = group => {
+    if (!group || group === own || out.length >= 6 || !group.primary.cover) return;
+    out.push(group.primary);
   };
-  let start = -1;
-  for (let index = 0; index < games.length; index += 1) {
-    if (games[index].md5 === game.md5) { start = index; break; }
-  }
   if (start >= 0) {
     for (let offset = 1; offset < 80 && out.length < 6; offset += 1) {
-      consider(games[start + offset]);
-      consider(games[start - offset]);
+      consider(groups[start + offset]);
+      consider(groups[start - offset]);
     }
   } else {
-    for (const entry of games) consider(entry);
+    for (const group of groups) consider(group);
   }
   return out;
+}
+
+// The other releases of the same title (the region dropdown); [game] until the catalog is loaded.
+function variantsFor(catalog, game) {
+  const group = catalog && catalog.status === 'ready' ? catalog.groupOf[game.md5] : null;
+  return group ? group.variants : [game];
 }
 
 function recompFor(recomp, platform, game) {
@@ -140,7 +137,8 @@ function App() {
     setCatalogs(previous => ({...previous, [platform.id]: {status: 'loading', games: null, error: ''}}));
     try {
       const games = await fetchPlatform(platform);
-      setCatalogs(previous => ({...previous, [platform.id]: {status: 'ready', games, error: ''}}));
+      const {groups, groupOf} = groupGames(games);
+      setCatalogs(previous => ({...previous, [platform.id]: {status: 'ready', games, groups, groupOf, error: ''}}));
     } catch (error) {
       setCatalogs(previous => ({
         ...previous, [platform.id]: {status: 'error', games: null, error: errorText(error)},
@@ -540,6 +538,8 @@ function App() {
     screen = (
       <DetailScreen key={game.id} platform={platform} game={game} job={job} installed={entry}
         installedMap={installed} favorite={!!favorites[game.md5]}
+        variants={variantsFor(catalogs[platform.id], game)}
+        onSelectVariant={variant => setRoute({name: 'detail', platform, game: variant})}
         related={relatedFor(catalogs[platform.id], game)}
         recompLink={recompFor(recomp, platform, game)}
         recompApp={recompFor(recomp, platform, game) ? (recomp.apps[recomp.byMd5[game.md5].app] || {}) : null}

@@ -5,11 +5,9 @@ import {View, Text, ScrollView, VirtualList, FocusScope} from '@ps5-react/core';
 import {formatCount} from '../lib/format.js';
 import {Cover, Chip, Loading, ErrorPanel, Hint, Header, shapeOf} from '../ui.jsx';
 
-// The grid always leads with the USA releases; other regions stay in the
-// catalog and show their country on the detail card.
-function isUSA(game) {
-  return String(game.region || '').indexOf('USA') !== -1;
-}
+// One card per title. The grid lists titles that have a USA release and shows that
+// release; other regions are picked from the dropdown on the detail screen, and
+// titles without a USA release are found through Search.
 
 // Grid cell sized to the platform's box-art shape (portrait NES/Genesis,
 // landscape SNES, square GB/GBA).
@@ -43,25 +41,26 @@ const GameCard = ({game, onOpen, installed, autoFocus}) => {
 
 export function BrowseScreen({platform, catalog, installed, onOpen, onSearch, onRetry, onBack}) {
   const [sort, setSort] = useState('az');
-  const games = catalog && catalog.status === 'ready' ? catalog.games : null;
+  const groups = catalog && catalog.status === 'ready' ? catalog.groups : null;
   const visible = useMemo(() => {
-    if (!games) return [];
-    const list = games.filter(isUSA);
-    if (sort === 'size') return list.slice().sort((a, b) => a.size - b.size);
+    if (!groups) return [];
+    const list = groups.filter(group => group.usa);
+    if (sort === 'size') return list.slice().sort((a, b) => a.primary.size - b.primary.size);
     return list;
-  }, [games, sort]);
+  }, [groups, sort]);
 
   const renderItem = useCallback(({item, index}) => (
-    <GameCard game={item} onOpen={onOpen} installed={!!installed[item.md5]} autoFocus={index === 0} />
+    <GameCard game={item.primary} onOpen={onOpen} autoFocus={index === 0}
+      installed={item.variants.some(variant => !!installed[variant.md5])} />
   ), [onOpen, installed]);
 
-  const keyExtractor = useCallback(game => game.id, []);
+  const keyExtractor = useCallback(group => group.id, []);
 
   return (
     <FocusScope autoFocus wrap onBack={onBack}>
       <View className="flex-1 px-12 py-8 gap-4">
         <Header eyebrow={`${platform.short} · ${platform.source.id}`} title={platform.name}
-          detail={games ? `${formatCount(visible.length)} USA titles of ${formatCount(games.length)}` : 'loading'} />
+          detail={groups ? `${formatCount(visible.length)} USA titles of ${formatCount(groups.length)}` : 'loading'} />
 
         <View className="flex-row items-center gap-2">
           <View className="flex-1" />

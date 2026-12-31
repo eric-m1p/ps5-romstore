@@ -15,7 +15,18 @@ Usage:
 
 Output:
     catalog/index.json          platforms, counts, sources, featured picks
-    catalog/<platform>.json     one file per platform: [title, file, size, md5, region, cover, sha1]
+    catalog/<platform>.json     one file per platform:
+                                [title, file, size, md5, region, cover, sha1, group, variant]
+
+Betas, prototypes, demos (and samples, kiosk and preview builds) are left out. The
+remaining files are grouped by title: `group` numbers the title within the file and
+`variant` labels each file in the app's region dropdown ("USA", "Japan",
+"USA · Virtual Console"); per label only the best revision is kept.
+
+Shrink guard: if a platform loses more than --max-drop of its files (or its covers)
+compared with the catalog already on disk, nothing is written and the script exits
+with status 3 (details in catalog/.cache/guard.txt). The weekly workflow then opens a
+pull request instead of publishing. --allow-drop skips the check.
 
 The app verifies every download against the archive SHA-1 carried here and rejects
 rows whose file name, hashes or size do not pass the same checks as SAFE_NAME below.
@@ -98,6 +109,11 @@ ARTICLE_RE = re.compile(r"^(.*), (The|A|An)$")
 # characters, no backslash, not hidden, a .zip or .7z archive.
 SAFE_NAME = re.compile(r"^(?!\.)[^/\\\x00-\x1f\x7f]{1,200}\.(zip|7z)$", re.IGNORECASE)
 HEX = {32: re.compile(r"^[0-9a-f]{32}$"), 40: re.compile(r"^[0-9a-f]{40}$")}
+HIDDEN_TAG = re.compile(r"\b(Beta|Proto|Prototype|Demo|Sample|Kiosk|Preview)\b", re.IGNORECASE)
+LANGUAGE_TAG = re.compile(r"^[A-Z][a-z](,[A-Z][a-z])*$")
+REVISION_TAG = re.compile(r"^(?:Rev ([0-9A-Z.]+)|v(\d+(?:\.\d+)*))$")
+ALT_TAG = re.compile(r"^Alt( \d+)?$")
+EXIT_NEEDS_REVIEW = 3
 
 # Curated home-shelf picks: notable titles per platform (substring match on the
 # catalog title). Entries without cover art or a preferred region are skipped.
@@ -298,6 +314,48 @@ def parse_name(filename):
     return title, region
 
 
+def classify(filename):
+    """-> (hidden, variant label, preference key: lower is better within one label)."""
+    stem = re.sub(r"\.(zip|7z)$", "", filename, flags=re.IGNORECASE)
+    region, extras, revision, alt = "", [], (), 0
+    for tag in TAG_RE.findall(stem):
+        tag = tag.strip()
+        if HIDDEN_TAG.search(tag):
+            return True, "", ()
+        parts = [part.strip() for part in tag.split(",")]
+        if not region and any(part in REGION_WORDS for part in parts):
+            region = ", ".join(parts)
+        elif LANGUAGE_TAG.match(tag):
+            continue
+        elif REVISION_TAG.match(tag):
+            match = REVISION_TAG.match(tag)
+            raw = match.group(1) or match.group(2)
+            revision = tuple(int(x) if x.isdigit() else ord(x) - 55 for x in re.split(r"[.]", raw) if x)
+        elif ALT_TAG.match(tag):
+            alt = 1
+        else:
+            extras.append(tag)
+    label = (region or "Other") + ("" if not extras else " · " + ", ".join(extras))
+    return False, label, (alt, tuple(-x for x in revision) or (1,))
+
+
+def label_rank(label):
+    """Dropdown order: USA first, then World, Europe, Japan, the rest; plain releases before extras."""
+    region, _, extras = label.partition(" · ")
+    first = region.split(", ")[0]
+    return ({"USA": 0, "World": 1, "Europe": 2, "Japan": 3}.get(first, 4), bool(extras), label.lower())
+
+
+def old_counts(path):
+    """(files, covered) of the catalog already on disk, or None."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            rows = json.load(handle)["games"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return len(rows), sum(1 for row in rows if len(row) > 5 and row[5])
+
+
 def match_keys(stem):
     """Normalized lookup keys for a name or thumbnail stem."""
     clean = BRACKET_RE.sub("", stem)
@@ -351,9 +409,14 @@ def find_cover(stem, index):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refresh", action="store_true", help="ignore cached metadata and thumbnails")
+    parser.add_argument("--max-drop", type=float, default=0.10,
+                        help="largest allowed loss of files or covers per platform (fraction, default 0.10)")
+    parser.add_argument("--allow-drop", action="store_true", help="write even when the shrink guard trips")
     args = parser.parse_args()
+    outputs = {}
+    guard = []
 
-    index = {"schema": 2, "platforms": []}
+    index = {"schema": 3, "platforms": []}
     featured = []
     total_games = 0
     total_bytes = 0
@@ -381,20 +444,37 @@ def main():
             sha1 = str(item.get("sha1", "")).lower()
             if size <= 0 or not HEX[32].match(md5) or not HEX[40].match(sha1):
                 continue
+            hidden, label, preference = classify(name)
+            if hidden:
+                continue
             title, region = parse_name(name)
             file_stem = name.rsplit(".", 1)[0]
             found = find_cover(file_stem, thumb_index) if stems else ""
             cover = stems.get(found, found) if found else ""
-            entries.append([title, name, size, md5, region, cover, sha1])
+            entries.append(([title, name, size, md5, region, cover, sha1], label, preference))
         if not entries:
             raise SystemExit(f"{identifier}: no ROM archives found")
-        entries.sort(key=lambda entry: (entry[0].lower(), entry[1].lower()))
+        # One file per (title, variant label): no Alt, newest revision, has cover, shortest name.
+        best = {}
+        for row, label, preference in entries:
+            key = (row[0].lower(), label)
+            rank = (preference, not row[5], len(row[1]))
+            if key not in best or rank < best[key][0]:
+                best[key] = (rank, row, label)
+        titles = sorted({key[0] for key in best})
+        group_of = {title: index for index, title in enumerate(titles)}
+        entries = [row + [group_of[key[0]], label] for key, (_, row, label) in best.items()]
+        entries.sort(key=lambda entry: (entry[7], label_rank(entry[8])))
 
         covered = sum(1 for entry in entries if entry[5])
         out_path = os.path.join(ROOT, platform["id"] + ".json")
-        with open(out_path, "w", encoding="utf-8") as handle:
-            json.dump({"schema": 2, "platform": platform["id"], "games": entries},
-                      handle, ensure_ascii=False, separators=(",", ":"))
+        previous = old_counts(out_path)
+        if previous:
+            files_before, covered_before = previous
+            for what, before, after in (("files", files_before, len(entries)), ("covers", covered_before, covered)):
+                if before and after < before * (1 - args.max_drop):
+                    guard.append(f"{platform['id']}: {what} {before} -> {after} ({100 * (before - after) / before:.0f}% fewer)")
+        outputs[out_path] = {"schema": 3, "platform": platform["id"], "games": entries}
         size_bytes = sum(entry[2] for entry in entries)
         total_games += len(entries)
         total_bytes += size_bytes
@@ -404,7 +484,8 @@ def main():
             "short": platform["short"],
             "system": platform["system"],
             "file": platform["id"] + ".json",
-            "count": len(entries),
+            "count": len(titles),
+            "files": len(entries),
             "bytes": size_bytes,
             "covered": covered,
             "source": {
@@ -413,7 +494,7 @@ def main():
                 "url": "https://archive.org/details/" + identifier,
             },
         })
-        print(f"{platform['id']:8} {len(entries):5} titles  {size_bytes / 1e9:6.2f} GB  covers {covered:5} ({100 * covered / len(entries):.0f}%)  ({os.path.getsize(out_path) / 1024:.0f} KB json)")
+        print(f"{platform['id']:8} {len(titles):5} titles  {len(entries):5} files  {size_bytes / 1e9:6.2f} GB  covers {covered:5} ({100 * covered / len(entries):.0f}%)")
 
         # Curated picks with cover art, preferred regions first.
         wanted = CURATED.get(platform["id"], [])
@@ -439,13 +520,37 @@ def main():
                 break
         featured.extend(picked)
 
-    index["generated"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    index["total"] = {"games": total_games, "bytes": total_bytes}
+    index["total"] = {"games": sum(p["count"] for p in index["platforms"]), "files": total_games, "bytes": total_bytes}
     index["featured"] = featured
-    with open(os.path.join(ROOT, "index.json"), "w", encoding="utf-8") as handle:
+    print(f"total    {index['total']['games']:5} titles  {total_games:5} files  {total_bytes / 1e9:6.2f} GB  featured {len(featured)}")
+
+    if guard and not args.allow_drop:
+        os.makedirs(CACHE, exist_ok=True)
+        report = ("The catalog refresh shrank more than allowed; nothing was written.\n\n"
+                  + "\n".join("- " + line for line in guard) + "\n")
+        with open(os.path.join(CACHE, "guard.txt"), "w", encoding="utf-8") as handle:
+            handle.write(report)
+        print(report, file=sys.stderr)
+        return EXIT_NEEDS_REVIEW
+
+    for path, payload in outputs.items():
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+    # Keep the old timestamp when nothing else changed, so an idle week makes no commit.
+    index_path = os.path.join(ROOT, "index.json")
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        with open(index_path, encoding="utf-8") as handle:
+            old = json.load(handle)
+        if {k: v for k, v in old.items() if k != "generated"} == {k: v for k, v in index.items() if k != "generated"}:
+            stamp = old.get("generated", stamp)
+    except (OSError, ValueError):
+        pass
+    index = {"schema": index["schema"], "generated": stamp, **{k: v for k, v in index.items() if k != "schema"}}
+    with open(index_path, "w", encoding="utf-8") as handle:
         json.dump(index, handle, indent=1)
         handle.write("\n")
-    print(f"total    {total_games:5} titles  {total_bytes / 1e9:6.2f} GB  featured {len(featured)}")
+    return 0
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 {
- "schema": 2,
+ "schema": 3,
+ "generated": "2026-12-31T07:40:35Z",
  "platforms": [
   {
    "id": "nes",
@@ -7,9 +8,10 @@
    "short": "NES",
    "system": "Nintendo_-_Nintendo_Entertainment_System",
    "file": "nes.json",
-   "count": 5204,
-   "bytes": 816772958,
-   "covered": 3518,
+   "count": 3001,
+   "files": 4098,
+   "bytes": 688540701,
+   "covered": 3001,
    "source": {
     "id": "No-Intro_NES",
     "title": "No-Intro - Nintendo Entertainment System",
@@ -22,9 +24,10 @@
    "short": "SNES",
    "system": "Nintendo_-_Super_Nintendo_Entertainment_System",
    "file": "snes.json",
-   "count": 3996,
-   "bytes": 3714051068,
-   "covered": 3751,
+   "count": 2253,
+   "files": 3083,
+   "bytes": 2837522723,
+   "covered": 2934,
    "source": {
     "id": "No-Intro_Super_Nintendo_SNES",
     "title": "No-Intro - Super Nintendo Entertainment System",
@@ -37,9 +40,10 @@
    "short": "Genesis",
    "system": "Sega_-_Mega_Drive_-_Genesis",
    "file": "genesis.json",
-   "count": 2774,
-   "bytes": 1768259517,
-   "covered": 2465,
+   "count": 1371,
+   "files": 1909,
+   "bytes": 1134606968,
+   "covered": 1754,
    "source": {
     "id": "nointro.md",
     "title": "[No-Intro] Sega - Mega Drive - Genesis (20250405-225446)",
@@ -52,9 +56,10 @@
    "short": "GB",
    "system": "Nintendo_-_Game_Boy",
    "file": "gb.json",
-   "count": 1896,
-   "bytes": 198245116,
-   "covered": 1714,
+   "count": 1370,
+   "files": 1632,
+   "bytes": 170516264,
+   "covered": 1524,
    "source": {
     "id": "No-Intro_GB",
     "title": "No-Intro - Nintendo Game Boy",
@@ -67,9 +72,10 @@
    "short": "GBA",
    "system": "Nintendo_-_Game_Boy_Advance",
    "file": "gba.json",
-   "count": 3381,
-   "bytes": 11686352446,
-   "covered": 3193,
+   "count": 2094,
+   "files": 2987,
+   "bytes": 10563219689,
+   "covered": 2833,
    "source": {
     "id": "No-Intro_GBA",
     "title": "No-Intro - Nintendo Game Boy Advance",
@@ -77,35 +83,35 @@
    }
   }
  ],
- "generated": "2026-12-31T06:39:54Z",
  "total": {
-  "games": 17251,
-  "bytes": 18183681105
+  "games": 10089,
+  "files": 13709,
+  "bytes": 15394406345
  },
  "featured": [
   [
    "nes",
    "Super Mario Bros. 3",
-   "Super Mario Bros. 3 (USA).zip",
-   226318,
-   "e112414156b0f4b7bd87d2f5b54e8785",
+   "Super Mario Bros. 3 (USA) (Rev 1).zip",
+   226307,
+   "b4e2336a2b6d2e148e699559e305c7f3",
    "USA",
-   "Super Mario Bros. 3 (USA)",
+   "Super Mario Bros. 3 (USA) (Rev 1)",
    "Nintendo_-_Nintendo_Entertainment_System",
    "No-Intro_NES",
-   "4e0243ed43ab268f4155e9fbe2d9a95ea80fd224"
+   "bc41dc98050b40ec375ada01b25a98bbf6040ff9"
   ],
   [
    "nes",
    "The Legend of Zelda",
-   "Legend of Zelda, The (USA).zip",
-   65520,
-   "11b6815a7a82f5ac591692ce1f6027cd",
+   "Legend of Zelda, The (USA) (Rev 1).zip",
+   65652,
+   "cd36924e68788537ca43a83604a4299b",
    "USA",
-   "Legend of Zelda, The (USA)",
+   "Legend of Zelda, The (USA) (Rev 1)",
    "Nintendo_-_Nintendo_Entertainment_System",
    "No-Intro_NES",
-   "f7e5a5a503b5da7eb6e2eb652b09d9da42ec75ef"
+   "3aa09710eabfb8207d5b56134487c158dec860db"
   ],
   [
    "nes",
@@ -194,14 +200,14 @@
   [
    "snes",
    "Final Fantasy III",
-   "Final Fantasy III (USA).zip",
-   2243246,
-   "8a59ffa4c20278aeb833b7b2e4701cf5",
+   "Final Fantasy III (USA) (Rev 1).zip",
+   2243313,
+   "9eb14adbc08464a2f5db7266269b3337",
    "USA",
    "Final Fantasy III (USA)",
    "Nintendo_-_Super_Nintendo_Entertainment_System",
    "No-Intro_Super_Nintendo_SNES",
-   "27a3287074e87cc7b9f77178983beecf6e40ee44"
+   "799b3984d5a3b9c1f6b9b005ee491573fce5a75e"
   ],
   [
    "snes",
@@ -217,15 +223,15 @@
   ],
   [
    "snes",
-   "Mega Man X",
-   "Mega Man X (USA).zip",
-   938210,
-   "d44f102c48891c9dd283ea589d73dd5e",
+   "Mega Man X2",
+   "Mega Man X2 (USA).zip",
+   1002109,
+   "4ed6a4c00927b7cc33804f5cf81e80be",
    "USA",
-   "Mega Man X (USA)",
+   "Mega Man X2 (USA)",
    "Nintendo_-_Super_Nintendo_Entertainment_System",
    "No-Intro_Super_Nintendo_SNES",
-   "edd960e565121690b48f8b69c7dd1c2a755a341b"
+   "0f0d3d5a45a5481f59e93066c25e87c4f6b0a3ad"
   ],
   [
    "genesis",
@@ -314,14 +320,14 @@
   [
    "gb",
    "Super Mario Land 2 - 6 Golden Coins",
-   "Super Mario Land 2 - 6 Golden Coins (USA, Europe).7z",
-   255159,
-   "d518debc7e61f2a8fff694cc5d19c4ac",
+   "Super Mario Land 2 - 6 Golden Coins (USA, Europe) (Rev 2).7z",
+   253932,
+   "e4a16ffde7830eeec0da64fea0585ab4",
    "USA, Europe",
    "Super Mario Land 2 - 6 Golden Coins (USA, Europe)",
    "Nintendo_-_Game_Boy",
    "No-Intro_GB",
-   "0acaca2ad65be79a22e9ce67b72308dcd289d6f9"
+   "765c8e6640cd2052acace2e5c975e7d4fb4532dd"
   ],
   [
    "gb",
@@ -434,14 +440,14 @@
   [
    "gba",
    "Advance Wars",
-   "Advance Wars (USA).7z",
-   2003827,
-   "7770604c9c259c30973d5a23d02c5334",
+   "Advance Wars (USA) (Rev 1).7z",
+   2003993,
+   "8ff0b6ccd8e2a6f70c46bc4ee2d72ed4",
    "USA",
-   "Advance Wars (USA)",
+   "Advance Wars (USA) (Rev 1)",
    "Nintendo_-_Game_Boy_Advance",
    "No-Intro_GBA",
-   "32f9ef4a62eaaf158c375827eb9e90e2b92fe9e7"
+   "a44f8a94f5e2f6260888a82e0f7b515e0d76d16c"
   ]
  ]
 }

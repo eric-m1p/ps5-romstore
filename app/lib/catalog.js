@@ -103,6 +103,9 @@ export async function fetchPlatform(platform) {
       region: text(row[4]),
       cover: text(row[5]),
       sha1: row[6],
+      // Title group and its dropdown label (catalog schema 3); older catalogs: one group per file.
+      group: Number.isSafeInteger(row[7]) && row[7] >= 0 ? row[7] : 'md5:' + row[3],
+      variant: typeof row[8] === 'string' && row[8].length <= 160 ? row[8] : text(row[4]) || 'Other',
       platform: platform.id,
       item: platform.source.id,
       system: platform.system,
@@ -116,6 +119,54 @@ export async function fetchPlatform(platform) {
     throw new Error(`${platform.short} catalog: no valid entries (catalog older than this app?)`);
   }
   return games;
+}
+
+// Dropdown order, best first: USA, World, Europe, Japan, then the rest; a plain release before
+// one with extras (Virtual Console, Unl, …). The first variant is the one a title opens with.
+function variantRank(game) {
+  const label = String(game.variant || game.region || '');
+  const cut = label.indexOf(' · ');
+  const region = cut === -1 ? label : label.slice(0, cut);
+  const first = region.split(', ')[0];
+  const order = {USA: 0, World: 1, Europe: 2, Japan: 3};
+  const regionRank = Object.prototype.hasOwnProperty.call(order, first) ? order[first]
+    : region.indexOf('USA') !== -1 ? 0.5 : 4;
+  return regionRank * 2 + (cut === -1 ? 0 : 1);
+}
+
+export function compareVariants(a, b) {
+  const diff = variantRank(a) - variantRank(b);
+  if (diff) return diff;
+  const left = String(a.variant).toLowerCase();
+  const right = String(b.variant).toLowerCase();
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+export function hasUSA(game) {
+  return String(game.region || '').indexOf('USA') !== -1;
+}
+
+// games -> {groups: [{id, title, variants, primary}] in catalog order, groupOf: md5 -> group}.
+export function groupGames(games) {
+  const byId = {};
+  const groups = [];
+  const groupOf = {};
+  for (const game of games) {
+    let group = byId[game.group];
+    if (!group) {
+      group = {id: game.platform + ':g' + game.group, title: game.title, variants: [], primary: null};
+      byId[game.group] = group;
+      groups.push(group);
+    }
+    group.variants.push(game);
+    groupOf[game.md5] = group;
+  }
+  for (const group of groups) {
+    group.variants.sort(compareVariants);
+    group.primary = group.variants[0];
+    group.usa = group.variants.some(hasUSA);
+  }
+  return {groups, groupOf};
 }
 
 // index.featured rows: [platform, title, file, size, md5, region, cover, system, item, sha1]
