@@ -25,10 +25,13 @@ function JobRow({job, onCancel, onRetry, onDismiss}) {
     <View className="flex-row items-center gap-6 rounded-2xl border-2 border-edge bg-panel px-6 py-4">
       <View className="flex-1 gap-2">
         <Text className="font-inter text-lg text-white" numberOfLines={1}>{job.title}</Text>
-        <Text className="font-inter text-sm text-slate-400" numberOfLines={1}>{job.platform} · {job.file}</Text>
+        <Text className="font-inter text-sm text-slate-400" numberOfLines={1}>
+          {job.platform} · {job.discs && job.discs.length > 1 ? `${job.discs.length} discs` : job.file}
+        </Text>
         {active ? <ProgressBar value={fraction} /> : null}
         <Text className="font-inter text-sm text-slate-300">
           {STATE_TEXT[job.state] || job.state}
+          {job.step && (job.state !== 'completed') ? ` · ${job.step}` : ''}
           {job.total ? ` · ${formatBytes(job.written)} of ${formatBytes(job.total)}` : ''}
           {job.speed ? ` · ${formatSpeed(job.speed)}` : ''}
           {(job.state === 'failed' || job.state === 'completed') && job.error ? ` · ${job.error}` : ''}

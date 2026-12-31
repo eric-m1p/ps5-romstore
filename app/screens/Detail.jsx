@@ -144,6 +144,7 @@ export function DetailScreen({platform, game, job, installed, installedMap, favo
                 {game.region ? <Tag label={game.region} /> : null}
                 <Tag label={formatBytes(game.size)} />
                 <Tag label={fileKind(game.file)} />
+                {game.discs ? <Tag label={`${game.discs.length} discs`} /> : null}
                 {installed ? <Tag label="Installed" tone="good" /> : null}
                 {installed && installed.verified ? <Tag label="Checksum OK" tone="good" /> : null}
               </View>
@@ -162,6 +163,7 @@ export function DetailScreen({platform, game, job, installed, installedMap, favo
                 <View className="gap-3">
                   <Text className="font-inter text-lg text-white">
                     {STATE_LABEL[job.state] || 'Downloading'}
+                    {job.step ? ` · ${job.step}` : ''}
                     {job.total ? ` · ${Math.round(progressed * 100)}%` : ''}
                   </Text>
                   <ProgressBar value={progressed} />
@@ -218,8 +220,9 @@ export function DetailScreen({platform, game, job, installed, installedMap, favo
               ) : null}
 
               <View className="gap-2 rounded-2xl border-2 border-edge bg-panel/80 px-6 py-4">
-                <Meta name="File" value={game.file} />
-                <Meta name="Checksum" value={game.sha1 ? `SHA-1 ${game.sha1} · checked on download` : `MD5 ${game.md5}`} />
+                <Meta name="File" value={game.discs ? `${game.discs.length} discs + .m3u playlist` : game.file} />
+                <Meta name="Checksum" value={game.discs ? 'SHA-1 per disc · checked on download'
+                  : game.sha1 ? `SHA-1 ${game.sha1} · checked on download` : `MD5 ${game.md5}`} />
                 <Meta name="Source" value={`${ARCHIVE_DETAILS}${game.item}`} />
               </View>
             </View>

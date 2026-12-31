@@ -1,6 +1,6 @@
 {
  "schema": 3,
- "generated": "2026-12-31T08:02:46Z",
+ "generated": "2026-12-31T08:36:45Z",
  "platforms": [
   {
    "id": "nes",
@@ -8,9 +8,9 @@
    "short": "NES",
    "system": "Nintendo_-_Nintendo_Entertainment_System",
    "file": "nes.json",
-   "count": 3001,
-   "files": 4098,
-   "bytes": 688540701,
+   "count": 3000,
+   "files": 4097,
+   "bytes": 688538671,
    "covered": 3001,
    "source": {
     "id": "No-Intro_NES",
@@ -24,10 +24,10 @@
    "short": "SNES",
    "system": "Nintendo_-_Super_Nintendo_Entertainment_System",
    "file": "snes.json",
-   "count": 2253,
-   "files": 3083,
-   "bytes": 2837522723,
-   "covered": 2934,
+   "count": 2252,
+   "files": 3081,
+   "bytes": 2836929301,
+   "covered": 2933,
    "source": {
     "id": "No-Intro_Super_Nintendo_SNES",
     "title": "No-Intro - Super Nintendo Entertainment System",
@@ -104,10 +104,10 @@
    "short": "PS1",
    "system": "Sony_-_PlayStation",
    "file": "ps1.json",
-   "count": 5793,
-   "files": 8680,
-   "bytes": 2316517235031,
-   "covered": 7637,
+   "count": 5461,
+   "files": 8157,
+   "bytes": 2188949159025,
+   "covered": 7498,
    "source": {
     "id": "psx-chd-roms",
     "title": "PSX CHD ROMS (#, A-M, O-Z) - Redump CHD on Internet Archive",
@@ -116,9 +116,9 @@
   }
  ],
  "total": {
-  "games": 16425,
-  "files": 23333,
-  "bytes": 2343636954089
+  "games": 16091,
+  "files": 22807,
+  "bytes": 2216068282631
  },
  "featured": [
   [

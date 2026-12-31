@@ -32,7 +32,7 @@ function validSize(value) {
   return Number.isSafeInteger(value) && value > 0 && value <= MAX_ARCHIVE_BYTES;
 }
 
-// A game is downloadable only if all of these hold (also used on featured rows and favorites).
+// One catalog file is usable only if all of these hold (also used on featured rows and favorites).
 export function isValidGame(game) {
   return !!game && isSafeId(game.platform) && isSafeFile(game.file) && validSize(game.size)
     && typeof game.md5 === 'string' && MD5.test(game.md5)
@@ -40,6 +40,15 @@ export function isValidGame(game) {
     && typeof game.item === 'string' && SAFE_ITEM.test(game.item)
     && typeof game.system === 'string' && SAFE_SYSTEM.test(game.system)
     && typeof game.title === 'string' && game.title.length > 0 && game.title.length <= 300;
+}
+
+// A release is one file, or (multi-disc) a list of discs that must each be valid.
+const MAX_DISCS = 8;
+export function isDownloadable(game) {
+  if (!game) return false;
+  if (!game.discs) return isValidGame(game);
+  return Array.isArray(game.discs) && game.discs.length > 1 && game.discs.length <= MAX_DISCS
+    && game.discs.every(isValidGame);
 }
 
 function validPlatform(platform) {
@@ -109,6 +118,8 @@ export async function fetchPlatform(platform) {
       platform: platform.id,
       // Multi-item platforms (schema 3 row[9]) name the Internet Archive item per row.
       item: typeof row[9] === 'string' && SAFE_ITEM.test(row[9]) ? row[9] : platform.source.id,
+      // Disc number of a multi-disc release (row[10]); 0 for single-file releases.
+      disc: Number.isSafeInteger(row[10]) && row[10] > 0 && row[10] <= MAX_DISCS ? row[10] : 0,
       system: platform.system,
     };
     if (isValidGame(game)) games.push(game);
@@ -147,27 +158,58 @@ export function hasUSA(game) {
   return String(game.region || '').indexOf('USA') !== -1;
 }
 
-// games -> {groups: [{id, title, variants, primary}] in catalog order, groupOf: md5 -> group}.
+// Discs sharing a title and variant label are one release: the first disc's fields, every disc
+// in `discs`, their total size. Single-file releases are the catalog row itself.
+function makeRelease(rows) {
+  const discs = rows.filter(row => row.disc > 0).sort((a, b) => a.disc - b.disc);
+  if (discs.length < 2) return rows[0];
+  let size = 0;
+  for (const disc of discs) size += disc.size;
+  return {...discs[0], discs, size, disc: 0};
+}
+
+// games -> {groups: [{id, title, variants, primary, usa}] in catalog order,
+//           groupOf: md5 of any file -> group, releaseOf: md5 of any file -> release}.
 export function groupGames(games) {
   const byId = {};
   const groups = [];
-  const groupOf = {};
   for (const game of games) {
     let group = byId[game.group];
     if (!group) {
-      group = {id: game.platform + ':g' + game.group, title: game.title, variants: [], primary: null};
+      group = {id: game.platform + ':g' + game.group, title: game.title, rows: {}, order: [], variants: [], primary: null};
       byId[game.group] = group;
       groups.push(group);
     }
-    group.variants.push(game);
-    groupOf[game.md5] = group;
+    if (!group.rows[game.variant]) {
+      group.rows[game.variant] = [];
+      group.order.push(game.variant);
+    }
+    group.rows[game.variant].push(game);
   }
+  const groupOf = {};
+  const releaseOf = {};
   for (const group of groups) {
+    for (const label of group.order) {
+      const release = makeRelease(group.rows[label]);
+      group.variants.push(release);
+      for (const file of release.discs || [release]) {
+        groupOf[file.md5] = group;
+        releaseOf[file.md5] = release;
+      }
+    }
+    delete group.rows;
+    delete group.order;
     group.variants.sort(compareVariants);
     group.primary = group.variants[0];
     group.usa = group.variants.some(hasUSA);
   }
-  return {groups, groupOf};
+  return {groups, groupOf, releaseOf};
+}
+
+// The whole release a file or a saved game object belongs to, once its catalog is loaded.
+export function releaseFor(catalog, game) {
+  if (!catalog || catalog.status !== 'ready' || !game) return game;
+  return catalog.releaseOf[game.md5] || game;
 }
 
 // index.featured rows: [platform, title, file, size, md5, region, cover, system, item, sha1]

@@ -60,6 +60,13 @@ export function archivePath(name) {
   return String(name).split('/').map(encodeSegment).join('/');
 }
 
+// "Final Fantasy VII (USA) (Disc 1).chd" -> "Final Fantasy VII (USA).m3u" (also "Title - CD1.chd").
+export function playlistName(file) {
+  let stem = String(file).replace(/\.(chd|cue|bin|iso|zip|7z)$/i, '');
+  stem = stem.replace(/\s*\(Disc \d+\).*$/i, '').replace(/\s+-\s+CD\d+$/i, '').trim();
+  return (stem || 'playlist') + '.m3u';
+}
+
 export function fileStem(filename) {
   return String(filename).replace(/\.(zip|7z)$/i, '');
 }

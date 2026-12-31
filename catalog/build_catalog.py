@@ -17,8 +17,12 @@ Output:
     catalog/index.json          platforms, counts, sources, featured picks
     catalog/<platform>.json     one file per platform:
                                 [title, file, size, md5, region, cover, sha1, group, variant]
-                                plus the source item as a 10th value when the platform is
-                                spread over several Internet Archive items ("sources").
+                                then, when needed: the source item (10th value) when the
+                                platform is spread over several Internet Archive items
+                                ("sources"; "" otherwise), and the disc number (11th value)
+                                for multi-disc releases. All discs of a release share its
+                                variant label; the app downloads them together and writes an
+                                .m3u playlist.
 
 Betas, prototypes, demos (and samples, kiosk and preview builds) are left out. The
 remaining files are grouped by title: `group` numbers the title within the file and
@@ -158,7 +162,12 @@ ARTICLE_RE = re.compile(r"^(.*), (The|A|An)$")
 # characters, no backslash, not hidden, a .zip/.7z archive or a .chd disc image.
 SAFE_NAME = re.compile(r"^(?!\.)[^/\\\x00-\x1f\x7f]{1,200}\.(zip|7z|chd)$", re.IGNORECASE)
 HEX = {32: re.compile(r"^[0-9a-f]{32}$"), 40: re.compile(r"^[0-9a-f]{40}$")}
-HIDDEN_TAG = re.compile(r"\b(Beta|Proto|Prototype|Demo|Sample|Kiosk|Preview)\b", re.IGNORECASE)
+HIDDEN_TAG = re.compile(r"\b(Beta|Proto|Prototype|Demo|Sample|Sampler|Kiosk|Preview|Previews|Taikenban)\b", re.IGNORECASE)
+DISC_TAG = re.compile(r"^Disc (\d+)$", re.IGNORECASE)
+# Demo discs named as such ("Official U.S. PlayStation Magazine Demo Disc 12", "... Taikenban").
+# "Demo" is case-sensitive and not after "Doko": "Doko Demo Issho" and "Ohitorisama demo
+# Utemasu!" are games (Japanese "dokodemo", "demo").
+TITLE_HIDDEN = re.compile(r"(?i:\b(?:Sampler|Previews|Taikenban|Trial Version)\b)|(?<!Doko )\bDemo\b")
 LANGUAGE_TAG = re.compile(r"^[A-Z][a-z](,[A-Z][a-z])*$")
 REVISION_TAG = re.compile(r"^(?:Rev ([0-9A-Z.]+)|v(\d+(?:\.\d+)*))$")
 ALT_TAG = re.compile(r"^Alt( \d+)?$")
@@ -375,14 +384,22 @@ def parse_name(filename):
 
 
 def classify(filename):
-    """-> (hidden, variant label, preference key: lower is better within one label)."""
+    """-> (hidden, variant label, preference key: lower is better within one label, disc number or 0)."""
     stem = re.sub(r"\.(zip|7z|chd)$", "", filename, flags=re.IGNORECASE)
     region, extras, revision, alt = "", [], (), 0
     stem, disc = split_disc(stem)
     for tag in TAG_RE.findall(stem):
         tag = tag.strip()
         if HIDDEN_TAG.search(tag):
-            return True, "", ()
+            return True, "", (), 0
+        if DISC_TAG.match(tag):
+            disc = disc or "Disc " + str(int(DISC_TAG.match(tag).group(1)))
+            continue
+        # Redump names a disc after its number: "(Disc 2) (NOD)", "(Disc 2) (Claire-hen)".
+        # That name belongs to the disc, not the release, so it stays out of the label;
+        # revisions after it still count.
+        if disc and not REVISION_TAG.match(tag):
+            continue
         parts = [REGION_ALIAS.get(part.strip(), part.strip()) for part in tag.split(",")]
         if not region and any(part in REGION_WORDS for part in parts):
             region = ", ".join(parts)
@@ -396,10 +413,8 @@ def classify(filename):
             alt = 1
         else:
             extras.append(tag)
-    if disc:
-        extras.append(disc)
     label = (region or "Other") + ("" if not extras else " · " + ", ".join(extras))
-    return False, label, (alt, tuple(-x for x in revision) or (1,))
+    return False, label, (alt, tuple(-x for x in revision) or (1,)), int(disc.split()[-1]) if disc else 0
 
 
 def label_rank(label):
@@ -510,28 +525,52 @@ def main():
                 sha1 = str(item.get("sha1", "")).lower()
                 if size <= 0 or not HEX[32].match(md5) or not HEX[40].match(sha1):
                     continue
-                hidden, label, preference = classify(name)
+                hidden, label, preference, disc = classify(name)
                 if hidden:
                     continue
                 title, region = parse_name(name)
+                if TITLE_HIDDEN.search(title):
+                    continue
                 file_stem = name.rsplit(".", 1)[0]
                 found = find_cover(file_stem, thumb_index) if stems else ""
                 cover = stems.get(found, found) if found else ""
-                entries.append(([title, name, size, md5, region, cover, sha1], label, preference, identifier))
+                entries.append(([title, name, size, md5, region, cover, sha1], label, preference, identifier, disc))
         if not entries:
             raise SystemExit(f"{identifiers[0]}: no ROM archives found")
-        # One file per (title, variant label): no Alt, newest revision, has cover, shortest name.
+        # One file per (title, variant label, disc): no Alt, newest revision, has cover, shortest name.
         best = {}
-        for row, label, preference, item_id in entries:
-            key = (row[0].lower(), label)
+        for row, label, preference, item_id, disc in entries:
+            key = (row[0].lower(), label, disc)
             rank = (preference, not row[5], len(row[1]))
             if key not in best or rank < best[key][0]:
                 best[key] = (rank, row, label, item_id)
+        # A multi-disc release must have every disc, numbered 1..N; drop incomplete sets.
+        discs = {}
+        for title_key, label, disc in best:
+            discs.setdefault((title_key, label), []).append(disc)
+        for (title_key, label), numbers in discs.items():
+            if 0 in numbers and len(numbers) > 1:
+                # A single-disc edition next to a multi-disc one under the same label (usually a
+                # limited edition with a bonus disc): keep the standard single disc.
+                for disc in numbers:
+                    if disc:
+                        del best[(title_key, label, disc)]
+                continue
+            if numbers != [0] and sorted(numbers) != list(range(1, len(numbers) + 1)):
+                print(f"skip {platform['id']}: incomplete disc set {title_key!r} [{label}] discs {sorted(numbers)}", file=sys.stderr)
+                for disc in numbers:
+                    del best[(title_key, label, disc)]
         titles = sorted({key[0] for key in best})
         group_of = {title: index for index, title in enumerate(titles)}
-        entries = [row + [group_of[key[0]], label] + ([item_id] if multi else [])
-                   for key, (_, row, label, item_id) in best.items()]
-        entries.sort(key=lambda entry: (entry[7], label_rank(entry[8])))
+        entries = []
+        for (title_key, label, disc), (_, row, _label, item_id) in best.items():
+            row = row + [group_of[title_key], label]
+            if multi or disc:
+                row.append(item_id if multi else "")
+            if disc:
+                row.append(disc)
+            entries.append(row)
+        entries.sort(key=lambda entry: (entry[7], label_rank(entry[8]), entry[10] if len(entry) > 10 else 0))
 
         covered = sum(1 for entry in entries if entry[5])
         out_path = os.path.join(ROOT, platform["id"] + ".json")
@@ -568,7 +607,8 @@ def main():
         picked = []
         for query in wanted:
             needle = query.lower()
-            matches = [entry for entry in entries if entry[5] and needle in entry[0].lower()]
+            matches = [entry for entry in entries if entry[5] and needle in entry[0].lower()
+                       and (len(entry) < 11 or entry[10] == 1)]
             if not matches:
                 continue
 

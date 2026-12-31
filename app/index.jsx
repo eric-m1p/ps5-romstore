@@ -4,8 +4,8 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {AppRegistry, View, FileSystem, Downloads, Launch} from '@ps5-react/core';
 import {useInterfaceSounds} from './sounds.js';
 import {ARCHIVE_DOWNLOAD} from './config.js';
-import {archivePath} from './lib/format.js';
-import {fetchIndex, fetchPlatform, fetchRecomp, groupGames, isValidGame} from './lib/catalog.js';
+import {archivePath, playlistName} from './lib/format.js';
+import {fetchIndex, fetchPlatform, fetchRecomp, groupGames, isDownloadable, releaseFor} from './lib/catalog.js';
 import {provideRom, recompLinks} from './lib/recomp.js';
 import {extractBeside, isArchive} from './lib/extract.js';
 import {
@@ -137,8 +137,8 @@ function App() {
     setCatalogs(previous => ({...previous, [platform.id]: {status: 'loading', games: null, error: ''}}));
     try {
       const games = await fetchPlatform(platform);
-      const {groups, groupOf} = groupGames(games);
-      setCatalogs(previous => ({...previous, [platform.id]: {status: 'ready', games, groups, groupOf, error: ''}}));
+      const {groups, groupOf, releaseOf} = groupGames(games);
+      setCatalogs(previous => ({...previous, [platform.id]: {status: 'ready', games, groups, groupOf, releaseOf, error: ''}}));
     } catch (error) {
       setCatalogs(previous => ({
         ...previous, [platform.id]: {status: 'error', games: null, error: errorText(error)},
@@ -187,7 +187,7 @@ function App() {
     const entry = {
       md5: job.md5, sha1: job.sha1, item: job.item, title: job.title, platform: job.platform, file: job.file,
       size: job.size, path: files.path, archive: files.archive || '', extracted: files.extracted || [],
-      verified: true, at: Date.now(),
+      discs: job.discs ? job.discs.length : 0, verified: true, at: Date.now(),
     };
     const next = {...installedRef.current};
     next[entry.md5] = entry;
@@ -207,7 +207,14 @@ function App() {
   // After a verified download: optionally unpack next to it. The archive is removed once unpacked,
   // except for titles a recompiled game needs: that archive moves to <root>/.archives/<platform>/,
   // out of emulators' sight, because handing the ROM over re-extracts it (no copy across drives).
-  const settle = useCallback(async (job, destination) => {
+  const settle = useCallback(async (job, destination, discPaths) => {
+    if (discPaths.length > 1) {
+      // Multi-disc: an .m3u beside the discs lets emulators swap discs; the Library shows it.
+      const playlist = root + '/' + job.platform + '/' + playlistName(job.file);
+      const text = discPaths.map(path => path.slice(path.lastIndexOf('/') + 1)).join('\n') + '\n';
+      FileSystem.writeFile(playlist, text, {sync: true});
+      return {path: playlist, archive: '', extracted: discPaths.concat([playlist])};
+    }
     if (!settingsRef.current.autoExtract || !isArchive(job.file)) {
       return {path: destination, archive: destination, extracted: []};
     }
@@ -227,78 +234,99 @@ function App() {
         ensureDir(kept);
         FileSystem.rename(destination, kept + '/' + job.file);
         archive = kept + '/' + job.file;
+        removeFile(destination + '.complete');
       } catch (error) {
         archive = destination; // could not move it: leave it where it is
       }
     } else {
       removeFile(destination);
+      removeFile(destination + '.complete');
     }
     return {path: extracted[0], archive, extracted};
   }, [root, setJob]);
 
+  // Downloads one release: its single file, or every disc of a multi-disc release in turn, each
+  // checked against its SHA-1 before it is published. recoverCompleted leaves a receipt beside each
+  // finished file, so a retry re-verifies discs already on disk instead of downloading them again.
   const runJob = useCallback(async job => {
-    let destination;
+    const discs = job.discs && job.discs.length ? job.discs : [job];
+    const paths = [];
     try {
-      destination = pathFor(root, job.platform, job.file);
+      for (const disc of discs) paths.push(pathFor(root, job.platform, disc.file));
     } catch (error) {
       finishJob(job, 'failed', errorText(error));
       pumpRef.current();
       return;
     }
     ensureDir(root + '/' + job.platform);
-    // A file already at the destination is not one this app verified (verified titles never get
-    // here: startDownload skips them), so it is replaced rather than trusted by its name.
-    try {
-      if (FileSystem.exists(destination)) FileSystem.remove(destination);
-    } catch (error) {
-      // the download reports a destination it cannot publish to
-    }
-    const url = ARCHIVE_DOWNLOAD + archivePath(job.item) + '/' + archivePath(job.file);
     setJob(job.md5, {state: 'probing', error: '', speed: 0});
-    let task;
-    try {
-      // pieces carries the archive's SHA-1 from the catalog: the native writer checks the whole file
-      // before it is published, and storageRoot keeps every write inside the ROM folder.
-      task = Downloads.enqueue({
-        url, destination, expectedBytes: job.size, rejectHtml: true, storageRoot: root,
-        pieces: [{url, offset: 0, size: job.size, sha1: job.sha1}],
+    let done = 0;
+    for (let index = 0; index < discs.length; index += 1) {
+      const disc = discs[index];
+      const destination = paths[index];
+      // A file without this app's completion receipt is not trusted by its name: it is replaced.
+      let receipt = false;
+      try {
+        receipt = FileSystem.exists(destination + '.complete');
+        if (!receipt && FileSystem.exists(destination)) FileSystem.remove(destination);
+      } catch (error) {
+        // the download reports a destination it cannot publish to
+      }
+      const url = ARCHIVE_DOWNLOAD + archivePath(disc.item) + '/' + archivePath(disc.file);
+      let task;
+      try {
+        // storageRoot keeps every write inside the ROM folder; pieces carries the catalog SHA-1.
+        task = Downloads.enqueue({
+          url, destination, expectedBytes: disc.size, rejectHtml: true, storageRoot: root, recoverCompleted: true,
+          pieces: [{url, offset: 0, size: disc.size, sha1: disc.sha1}],
+        });
+      } catch (error) {
+        finishJob(job, 'failed', errorText(error));
+        pumpRef.current();
+        return;
+      }
+      tasks[job.md5] = task;
+      const label = discs.length > 1 ? `Disc ${index + 1} of ${discs.length}` : '';
+      let lastFlush = 0;
+      let lastState = '';
+      task.subscribe(snapshot => {
+        const now = Date.now();
+        const state = snapshot.state;
+        const changed = state !== lastState || isTerminal(state);
+        if (!changed && now - lastFlush < 400) return;
+        lastFlush = now;
+        lastState = state;
+        if (isTerminal(state)) return; // handled by task.done
+        setJob(job.md5, {
+          state, step: label,
+          written: done + (snapshot.written || 0),
+          total: job.size,
+          speed: snapshot.bytesPerSecond || 0,
+        });
       });
-    } catch (error) {
-      finishJob(job, 'failed', errorText(error));
-      pumpRef.current();
-      return;
-    }
-    tasks[job.md5] = task;
-    let lastFlush = 0;
-    let lastState = job.state;
-    task.subscribe(snapshot => {
-      const now = Date.now();
-      const state = snapshot.state;
-      const changed = state !== lastState || isTerminal(state);
-      if (!changed && now - lastFlush < 400) return;
-      lastFlush = now;
-      lastState = state;
-      if (isTerminal(state)) return; // handled by task.done
-      setJob(job.md5, {
-        state,
-        written: snapshot.written || 0,
-        total: snapshot.total || job.size,
-        speed: snapshot.bytesPerSecond || 0,
-      });
-    });
-    try {
-      await task.done;
-    } catch (error) {
-      const cancelled = String(error && error.name) === 'AbortError';
-      if (!cancelled) console.warn('RomStore download failed:', errorText(error));
-      finishJob(job, cancelled ? 'cancelled' : 'failed', cancelled ? '' : errorText(error));
-      pumpRef.current();
-      return;
+      try {
+        await task.done;
+      } catch (error) {
+        const cancelled = String(error && error.name) === 'AbortError';
+        if (!cancelled) {
+          console.warn('RomStore download failed:', errorText(error));
+          // A receipt that no longer verifies: clear it so the next retry downloads afresh.
+          if (receipt) {
+            removeFile(destination);
+            removeFile(destination + '.complete');
+          }
+        }
+        finishJob(job, cancelled ? 'cancelled' : 'failed',
+          cancelled ? '' : (label ? label + ': ' : '') + errorText(error));
+        pumpRef.current();
+        return;
+      }
+      done += disc.size;
     }
     delete tasks[job.md5];
-    const files = await settle(job, destination);
+    const files = await settle(job, paths[0], paths);
     recordInstalled(job, files);
-    setJob(job.md5, {state: 'completed', written: job.size, total: job.size, speed: 0, error: files.note || ''});
+    setJob(job.md5, {state: 'completed', step: '', written: job.size, total: job.size, speed: 0, error: files.note || ''});
     activeRef.current = null;
     refreshStorage();
     pumpRef.current();
@@ -315,27 +343,29 @@ function App() {
   useEffect(() => { pumpRef.current = pump; }, [pump]);
 
   const startDownload = useCallback((platform, requested) => {
-    if (installedRef.current[requested.md5]) return;
-    const existing = jobsRef.current.find(job => job.md5 === requested.md5);
+    // The whole release from the loaded catalog (all discs); a saved favorite or featured row may
+    // be one disc or lack fields older versions did not store.
+    let game = releaseFor(catalogsRef.current[platform.id], requested);
+    if (!isDownloadable(game) || game.platform !== platform.id) game = null;
+    const key = game ? game.md5 : requested.md5; // a release is keyed by its first disc
+    if (installedRef.current[key]) return;
+    const existing = jobsRef.current.find(job => job.md5 === key);
     if (existing && isActive(existing.state)) return;
-    // Favorites saved by older versions lack the SHA-1: use the loaded catalog's row instead.
-    let game = requested;
-    if (!isValidGame(game) || game.platform !== platform.id) {
-      const loaded = catalogsRef.current[platform.id];
-      const fresh = loaded && loaded.status === 'ready' ? loaded.games.find(entry => entry.md5 === requested.md5) : null;
-      game = fresh || null;
-    }
+    const discs = game && game.discs
+      ? game.discs.map(disc => ({file: disc.file, size: disc.size, sha1: disc.sha1, item: disc.item, md5: disc.md5}))
+      : null;
     const job = {
-      md5: requested.md5, title: String(requested.title || ''), platform: platform.id, platformShort: platform.short,
+      md5: key, title: String(requested.title || ''), platform: platform.id, platformShort: platform.short,
       file: game ? game.file : '', size: game ? game.size : 0, item: game ? game.item : '', sha1: game ? game.sha1 : '',
+      discs, step: '',
       state: game ? 'queued' : 'failed', written: 0, total: game ? game.size : 0, speed: 0,
       error: game ? '' : 'catalog entry is out of date: open the title from its platform and try again',
     };
-    if (!game && pendingProvideRef.current[requested.md5]) {
-      delete pendingProvideRef.current[requested.md5];
-      setProvide(requested.md5, {state: 'error', error: job.error});
+    if (!game && pendingProvideRef.current[key]) {
+      delete pendingProvideRef.current[key];
+      setProvide(key, {state: 'error', error: job.error});
     }
-    const next = jobsRef.current.filter(entry => entry.md5 !== requested.md5).concat([job]);
+    const next = jobsRef.current.filter(entry => entry.md5 !== key).concat([job]);
     jobsRef.current = next;
     setJobs(next);
     pumpRef.current();
@@ -383,7 +413,7 @@ function App() {
         remaining.push(spec);
         continue;
       }
-      const game = ready.games.find(entry => entry.md5 === spec.md5);
+      const game = ready.releaseOf[spec.md5] || null;
       if (game) {
         // With "provide": true the ROM is handed to its recompiled title as soon as it lands.
         const link = spec.provide ? recompRef.current.byMd5[spec.md5] : null;
@@ -421,6 +451,7 @@ function App() {
       if (!path || done[path]) continue;
       done[path] = true;
       removeFile(path);
+      removeFile(path + '.complete');
     }
     const next = {...installedRef.current};
     delete next[md5];
@@ -532,7 +563,7 @@ function App() {
     );
   } else if (route.name === 'detail') {
     const platform = route.platform;
-    const game = route.game;
+    const game = releaseFor(catalogs[platform.id], route.game);
     const job = jobs.find(entry => entry.md5 === game.md5) || null;
     const entry = installed[game.md5] || null;
     screen = (
